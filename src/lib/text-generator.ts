@@ -15,6 +15,7 @@ import {
 
 export interface TextGenerator {
   readonly providerName: 'template' | 'llm';
+  readonly lastProviderUsed: 'template' | 'llm';
   generateAdCopy(
     brief: EventBrief,
     channel: CampaignOption,
@@ -41,6 +42,7 @@ function truncateToLimit(text: string, limit: number): string {
  */
 export class TemplateTextGenerator implements TextGenerator {
   readonly providerName = 'template' as const;
+  readonly lastProviderUsed = 'template' as const;
 
   async generateAdCopy(
     brief: EventBrief,
@@ -278,6 +280,10 @@ export class TemplateTextGenerator implements TextGenerator {
  */
 export class LLMTextGenerator implements TextGenerator {
   readonly providerName = 'llm' as const;
+  private _lastProviderUsed: 'template' | 'llm' = 'llm';
+  get lastProviderUsed(): 'template' | 'llm' {
+    return this._lastProviderUsed;
+  }
   private readonly apiKey: string;
   private readonly baseUrl: string;
   private readonly model: string;
@@ -342,6 +348,7 @@ Variant seed: ${variant}.`;
 
     try {
       const result = await this.requestJson<AdCopyContent>(systemPrompt, userPrompt);
+      this._lastProviderUsed = 'llm';
       return {
         headline: String(result.headline ?? ''),
         description: String(result.description ?? ''),
@@ -349,6 +356,7 @@ Variant seed: ${variant}.`;
         displayUrl: String(result.displayUrl ?? `${INSTITUTION.domain}/events`),
       };
     } catch {
+      this._lastProviderUsed = 'template';
       return this.fallback.generateAdCopy(brief, channel, variant);
     }
   }
@@ -362,6 +370,7 @@ Audience: ${brief.audience}. Variant seed: ${variant}.`;
 
     try {
       const result = await this.requestJson<LandingPageContent>(systemPrompt, userPrompt);
+      this._lastProviderUsed = 'llm';
       return {
         headline: String(result.headline ?? brief.title),
         subheadline: String(result.subheadline ?? `${INSTITUTION.name} ${brief.eventType}`),
@@ -371,6 +380,7 @@ Audience: ${brief.audience}. Variant seed: ${variant}.`;
         contactEmail: String(result.contactEmail ?? INSTITUTION.eventsEmail),
       };
     } catch {
+      this._lastProviderUsed = 'template';
       return this.fallback.generateLandingPage(brief, variant);
     }
   }
@@ -379,6 +389,7 @@ Audience: ${brief.audience}. Variant seed: ${variant}.`;
     brief: EventBrief,
     variant = 0
   ): Promise<RegistrationFormContent> {
+    this._lastProviderUsed = 'template';
     return this.fallback.generateRegistrationForm(brief, variant);
   }
 }
@@ -413,7 +424,7 @@ export async function generateAllDraftAssets(
       status: 'draft',
       version: 1,
       updatedAt: now,
-      providerUsed: generator.providerName,
+      providerUsed: generator.lastProviderUsed,
       content,
       checks: checkAdCopy(content, spec.headlineLimit, spec.descriptionLimit),
     };
@@ -428,7 +439,7 @@ export async function generateAllDraftAssets(
     status: 'draft',
     version: 1,
     updatedAt: now,
-    providerUsed: generator.providerName,
+    providerUsed: generator.lastProviderUsed,
     content: landingContent,
     checks: checkLandingPage(landingContent),
   };
@@ -442,7 +453,7 @@ export async function generateAllDraftAssets(
     status: 'draft',
     version: 1,
     updatedAt: now,
-    providerUsed: generator.providerName,
+    providerUsed: generator.lastProviderUsed,
     content: formContent,
     checks: checkRegistrationForm(formContent),
   };

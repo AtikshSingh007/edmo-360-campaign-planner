@@ -108,7 +108,7 @@ export function CampaignPlannerApp() {
     }
   };
 
-  const handleBriefSubmit = async (brief: EventBrief) => {
+  const handleBriefSubmit = async (brief: EventBrief): Promise<string | null> => {
     setError(null);
     setBusy(true);
     try {
@@ -119,11 +119,13 @@ export function CampaignPlannerApp() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error ?? 'Could not save brief.');
-        return;
+        const msg = data.error ?? 'Could not save brief.';
+        setError(msg);
+        return msg;
       }
       applyResponse(data);
       setActiveTab('plan');
+      return null;
     } finally {
       setBusy(false);
     }
@@ -151,18 +153,20 @@ export function CampaignPlannerApp() {
     }
   };
 
-  const handleApprovePlan = async () => {
+  const handleApprovePlan = async (): Promise<string | null> => {
     setError(null);
     setBusy(true);
     try {
       const res = await fetch('/api/campaign/plan/approve', { method: 'POST' });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error ?? 'Could not approve plan.');
-        return;
+        const msg = data.error ?? 'Could not approve plan.';
+        setError(msg);
+        return msg;
       }
       applyResponse(data);
       setActiveTab('drafts');
+      return null;
     } finally {
       setBusy(false);
     }
@@ -224,7 +228,7 @@ export function CampaignPlannerApp() {
     }
   };
 
-  const handleLaunch = async () => {
+  const handleLaunch = async (): Promise<string | null> => {
     setError(null);
     setBusy(true);
     try {
@@ -235,11 +239,13 @@ export function CampaignPlannerApp() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error ?? 'Launch blocked by server.');
-        return;
+        const msg = data.error ?? 'Launch blocked by server.';
+        setError(msg);
+        return msg;
       }
       applyResponse(data);
       setActiveTab('launch');
+      return null;
     } finally {
       setBusy(false);
     }
@@ -267,6 +273,37 @@ export function CampaignPlannerApp() {
   const allApproved =
     Boolean(campaign && campaign.assets.length > 0) &&
     campaign!.assets.every((a) => a.status === 'approved' && a.checks.passed);
+
+  const buildStatusSummary = (): string => {
+    if (!campaign || !campaign.brief) {
+      return 'Stage: Brief\nNo event brief saved yet. Tell me what event to plan (for example: "Plan a webinar for the Online MBA on Jan 14 with $4,000").';
+    }
+    const approvedCount = campaign.assets.filter((a) => a.status === 'approved').length;
+    const failingAssets = campaign.assets.filter((a) => !a.checks.passed);
+    const lines = [
+      `Stage: ${campaign.status.replace(/_/g, ' ')}`,
+      `Event: ${campaign.brief.program} ${campaign.brief.eventType}`,
+    ];
+    if (totals) {
+      lines.push(
+        `Plan: ${totals.selectedCount} channel(s) selected · $${totals.totalPaidBudget.toLocaleString()} paid / $${totals.paidBudgetCap.toLocaleString()} cap · ~${totals.totalEstimatedRegistrations} est. regs (goal: ${totals.registrationGoal})`
+      );
+    }
+    if (campaign.assets.length > 0) {
+      lines.push(`Drafts: ${approvedCount}/${campaign.assets.length} approved`);
+      if (failingAssets.length > 0) {
+        lines.push(
+          `Compliance issues: ${failingAssets.map((a) => `${a.label} (${a.checks.issues.length})`).join(', ')}`
+        );
+      } else {
+        lines.push('Compliance: All assets passing checks.');
+      }
+    }
+    if (campaign.launch) {
+      lines.push(`Launched: ${campaign.launch.referenceId} (${campaign.launch.channels.length} channels live).`);
+    }
+    return lines.join('\n');
+  };
 
   return (
     <div>
@@ -398,7 +435,9 @@ export function CampaignPlannerApp() {
               <BriefStep
                 initialBrief={campaign.brief}
                 saving={busy}
-                onSubmit={handleBriefSubmit}
+                onSubmit={async (brief) => {
+                  await handleBriefSubmit(brief);
+                }}
               />
             )}
 
@@ -409,7 +448,9 @@ export function CampaignPlannerApp() {
                 planApprovedAt={campaign.planApprovedAt}
                 busy={busy}
                 onSavePlan={handleSavePlan}
-                onApprovePlan={handleApprovePlan}
+                onApprovePlan={async () => {
+                  await handleApprovePlan();
+                }}
                 onBack={() => setActiveTab('brief')}
               />
             )}
@@ -434,7 +475,9 @@ export function CampaignPlannerApp() {
                 totals={totals}
                 launch={campaign.launch}
                 busy={busy}
-                onLaunch={handleLaunch}
+                onLaunch={async () => {
+                  await handleLaunch();
+                }}
                 onReset={handleReset}
                 onBack={() => setActiveTab('drafts')}
               />
@@ -449,9 +492,10 @@ export function CampaignPlannerApp() {
 
       {showChat && (
         <AgentChatDrawer
+          statusSummary={buildStatusSummary()}
           onClose={() => setShowChat(false)}
           onConfirmBrief={async (partial) => {
-            await handleBriefSubmit({ ...DEFAULT_BRIEF, ...partial });
+            return handleBriefSubmit({ ...DEFAULT_BRIEF, ...partial });
           }}
           onConfirmApprovePlan={handleApprovePlan}
           onConfirmLaunch={handleLaunch}

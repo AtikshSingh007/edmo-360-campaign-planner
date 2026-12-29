@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireMarketingAccess } from '@/lib/auth';
 import { calculatePlanTotals, computeEstimatedRegistrations } from '@/lib/recommendations';
-import { appendAuditLog, readStore, writeStore } from '@/lib/store';
+import { appendAuditLog, readStore, syncWorkflowStatus, writeStore } from '@/lib/store';
 import { updatePlanSchema } from '@/lib/validation';
 
 export async function PATCH(request: NextRequest) {
@@ -31,6 +31,12 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
+  const previousSelectedIds = store.campaign.recommendations
+    .filter((o) => o.selected)
+    .map((o) => o.channelId)
+    .sort()
+    .join(',');
+
   const updates = new Map(parsed.data.options.map((o) => [o.id, o]));
   store.campaign.recommendations = store.campaign.recommendations.map((option) => {
     const patch = updates.get(option.id);
@@ -44,19 +50,35 @@ export async function PATCH(request: NextRequest) {
     };
   });
 
-  // Changing plan selection invalidates prior launch/approval state if not yet launched
+  const nextSelectedIds = store.campaign.recommendations
+    .filter((o) => o.selected)
+    .map((o) => o.channelId)
+    .sort()
+    .join(',');
+  const selectionChanged = previousSelectedIds !== nextSelectedIds;
+
+  // Changing plan selections or budgets invalidates prior approval before launch.
+  // If the selected channel set changed, drop stale draft assets so old channels cannot be launched.
   if (!store.campaign.launch) {
     store.campaign.planApprovedAt = null;
     store.campaign.planApprovedBy = null;
+    if (selectionChanged) {
+      store.campaign.assets = [];
+    }
+    syncWorkflowStatus(store.campaign);
   }
 
   const totals = calculatePlanTotals(store.campaign.recommendations, store.campaign.brief);
+  const invalidatedNote =
+    selectionChanged && !store.campaign.launch
+      ? ' Channel selection changed; previous drafts cleared for re-approval.'
+      : '';
   appendAuditLog(
     store,
     user,
     'plan_updated',
     'Campaign Plan',
-    `Updated channel selections/budgets: ${totals.selectedCount} selected, $${totals.totalPaidBudget.toLocaleString()} paid, ~${totals.totalEstimatedRegistrations} est. registrations.`
+    `Updated channel selections/budgets: ${totals.selectedCount} selected, $${totals.totalPaidBudget.toLocaleString()} paid, ~${totals.totalEstimatedRegistrations} est. registrations.${invalidatedNote}`
   );
 
   writeStore(store);

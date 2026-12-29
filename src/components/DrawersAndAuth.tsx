@@ -71,18 +71,21 @@ interface ChatMessage {
   text: string;
   pendingIntent?: ParsedAgentIntent;
   confirmed?: boolean;
+  errorText?: string;
 }
 
 export function AgentChatDrawer({
+  statusSummary,
   onClose,
   onConfirmBrief,
   onConfirmApprovePlan,
   onConfirmLaunch,
 }: {
+  statusSummary: string;
   onClose: () => void;
-  onConfirmBrief: (brief: Partial<EventBrief>) => Promise<void>;
-  onConfirmApprovePlan: () => Promise<void>;
-  onConfirmLaunch: () => Promise<void>;
+  onConfirmBrief: (brief: Partial<EventBrief>) => Promise<string | null>;
+  onConfirmApprovePlan: () => Promise<string | null>;
+  onConfirmLaunch: () => Promise<string | null>;
 }) {
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -106,7 +109,7 @@ export function AgentChatDrawer({
       {
         id: `a_${Date.now() + 1}`,
         sender: 'assistant',
-        text: intent.summary,
+        text: intent.type === 'status' ? statusSummary : intent.summary,
         pendingIntent: intent.type === 'unknown' || intent.type === 'status' ? undefined : intent,
       },
     ]);
@@ -116,15 +119,27 @@ export function AgentChatDrawer({
   const handleConfirm = async (msgId: string, intent: ParsedAgentIntent) => {
     setBusy(true);
     try {
+      let err: string | null = null;
       if (intent.type === 'plan_brief' && intent.brief) {
-        await onConfirmBrief(intent.brief);
+        err = await onConfirmBrief(intent.brief);
       } else if (intent.type === 'approve_plan') {
-        await onConfirmApprovePlan();
+        err = await onConfirmApprovePlan();
       } else if (intent.type === 'launch') {
-        await onConfirmLaunch();
+        err = await onConfirmLaunch();
       }
+      if (err) {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === msgId ? { ...m, errorText: err } : m))
+        );
+      } else {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === msgId ? { ...m, confirmed: true, errorText: undefined } : m))
+        );
+      }
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : 'Action failed unexpectedly.';
       setMessages((prev) =>
-        prev.map((m) => (m.id === msgId ? { ...m, confirmed: true } : m))
+        prev.map((m) => (m.id === msgId ? { ...m, errorText: message } : m))
       );
     } finally {
       setBusy(false);
@@ -151,7 +166,7 @@ export function AgentChatDrawer({
           <div className="chat-stack">
             {messages.map((msg) => (
               <div key={msg.id} className={`chat-bubble ${msg.sender}`}>
-                <div>{msg.text}</div>
+                <div style={{ whiteSpace: 'pre-line' }}>{msg.text}</div>
                 {msg.pendingIntent && !msg.confirmed && (
                   <div style={{ marginTop: 10 }}>
                     <button
@@ -163,6 +178,11 @@ export function AgentChatDrawer({
                       <CheckCircle2 size={13} />
                       Confirm &amp; Execute
                     </button>
+                  </div>
+                )}
+                {msg.errorText && (
+                  <div style={{ marginTop: 8, fontSize: 12, color: 'var(--crimson)', fontWeight: 600 }}>
+                    Blocked: {msg.errorText}
                   </div>
                 )}
                 {msg.confirmed && (

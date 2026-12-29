@@ -34,12 +34,15 @@ export async function POST(request: NextRequest) {
     generator
   );
 
+  const usedLlm = assets.some((a) => a.providerUsed === 'llm');
+  const activeProvider = usedLlm ? 'llm' : 'template';
+
   const now = new Date().toISOString();
   store.campaign.planApprovedAt = now;
   store.campaign.planApprovedBy = user.name;
   store.campaign.assets = assets;
   store.campaign.launch = null;
-  store.campaign.generatorProvider = generator.providerName;
+  store.campaign.generatorProvider = activeProvider;
   syncWorkflowStatus(store.campaign);
 
   const totals = calculatePlanTotals(store.campaign.recommendations, store.campaign.brief);
@@ -50,12 +53,14 @@ export async function POST(request: NextRequest) {
     store.campaign.brief.program,
     `Approved plan with ${selectedOptions.length} channels ($${totals.totalPaidBudget.toLocaleString()} paid, ~${totals.totalEstimatedRegistrations} est. registrations).`
   );
+  const fallbackNote =
+    generator.providerName === 'llm' && !usedLlm ? ' (fell back to template)' : '';
   appendAuditLog(
     store,
     user,
     'drafts_generated',
     `${assets.length} draft assets`,
-    `Generated ${assets.length} assets (ad copy, landing page, registration form) via ${generator.providerName} provider.`
+    `Generated ${assets.length} assets (ad copy, landing page, registration form) via ${activeProvider} provider${fallbackNote}.`
   );
 
   writeStore(store);

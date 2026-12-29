@@ -59,18 +59,22 @@ export async function POST(
   asset.approvedBy = undefined;
   asset.version += 1;
   asset.updatedAt = new Date().toISOString();
-  asset.providerUsed = generator.providerName;
+  asset.providerUsed = generator.lastProviderUsed;
   asset.checks = runAssetChecks(asset);
 
   store.campaign.launch = null;
   syncWorkflowStatus(store.campaign);
 
+  const fallbackNote =
+    generator.providerName === 'llm' && generator.lastProviderUsed === 'template'
+      ? ' (fell back to template)'
+      : '';
   appendAuditLog(
     store,
     user,
     'asset_regenerated',
     asset.label,
-    `Regenerated ${asset.label} (v${asset.version}) via ${generator.providerName} provider.`
+    `Regenerated ${asset.label} (v${asset.version}) via ${generator.lastProviderUsed} provider${fallbackNote}.`
   );
 
   writeStore(store);

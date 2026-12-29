@@ -5,8 +5,10 @@ import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GET as getCampaign } from '@/app/api/campaign/route';
 import { POST as submitBrief } from '@/app/api/campaign/brief/route';
+import { PATCH as updatePlan } from '@/app/api/campaign/plan/route';
 import { POST as approvePlan } from '@/app/api/campaign/plan/approve/route';
 import { PATCH as editAsset } from '@/app/api/campaign/assets/[id]/route';
+import { POST as regenerateAsset } from '@/app/api/campaign/assets/[id]/regenerate/route';
 import { POST as approveAsset } from '@/app/api/campaign/assets/[id]/approve/route';
 import { POST as launchCampaign } from '@/app/api/campaign/launch/route';
 import { GET as getAudit } from '@/app/api/audit/route';
@@ -15,7 +17,11 @@ import { checkAdCopy, checkLandingPage, checkRegistrationForm } from '@/lib/comp
 import { DEFAULT_BRIEF } from '@/lib/constants';
 import { calculatePlanTotals, generateRecommendations } from '@/lib/recommendations';
 import { readStore } from '@/lib/store';
-import { TemplateTextGenerator } from '@/lib/text-generator';
+import {
+  generateAllDraftAssets,
+  LLMTextGenerator,
+  TemplateTextGenerator,
+} from '@/lib/text-generator';
 import { AdCopyAsset, RegistrationFormAsset } from '@/lib/types';
 
 function makeRequest(
@@ -327,6 +333,157 @@ describe('API RBAC, Approval Gates, Launch Gate & Audit Log', () => {
     expect(actions.has('plan_approved')).toBe(true);
     expect(actions.has('asset_approved')).toBe(true);
     expect(actions.has('campaign_launched')).toBe(true);
+  });
+
+  it('forbids Admissions advisors on plan approval, asset mutations, and launch routes (HTTP 403)', async () => {
+    const planApproveRes = await approvePlan(
+      makeRequest('http://localhost/api/campaign/plan/approve', {
+        method: 'POST',
+        role: 'admissions',
+      })
+    );
+    expect(planApproveRes.status).toBe(403);
+
+    const editRes = await editAsset(
+      makeRequest('http://localhost/api/campaign/assets/asset_ad_google_search', {
+        method: 'PATCH',
+        role: 'admissions',
+        body: { content: {} },
+      }),
+      { params: Promise.resolve({ id: 'asset_ad_google_search' }) }
+    );
+    expect(editRes.status).toBe(403);
+
+    const regenRes = await regenerateAsset(
+      makeRequest('http://localhost/api/campaign/assets/asset_ad_google_search/regenerate', {
+        method: 'POST',
+        role: 'admissions',
+      }),
+      { params: Promise.resolve({ id: 'asset_ad_google_search' }) }
+    );
+    expect(regenRes.status).toBe(403);
+
+    const approveRes = await approveAsset(
+      makeRequest('http://localhost/api/campaign/assets/asset_ad_google_search/approve', {
+        method: 'POST',
+        role: 'admissions',
+      }),
+      { params: Promise.resolve({ id: 'asset_ad_google_search' }) }
+    );
+    expect(approveRes.status).toBe(403);
+
+    const launchRes = await launchCampaign(
+      makeRequest('http://localhost/api/campaign/launch', {
+        method: 'POST',
+        role: 'admissions',
+        body: { confirmed: true },
+      })
+    );
+    expect(launchRes.status).toBe(403);
+
+    const store = readStore(storeFile);
+    expect(store.auditLog.filter((e) => e.action === 'access_denied').length).toBe(5);
+  });
+
+  it('blocks asset approval on the server (422) when copy promises guaranteed admission', async () => {
+    await submitBrief(
+      makeRequest('http://localhost/api/campaign/brief', {
+        method: 'POST',
+        role: 'marketing',
+        body: DEFAULT_BRIEF,
+      })
+    );
+    await approvePlan(
+      makeRequest('http://localhost/api/campaign/plan/approve', {
+        method: 'POST',
+        role: 'marketing',
+      })
+    );
+
+    const editRes = await editAsset(
+      makeRequest('http://localhost/api/campaign/assets/asset_ad_meta', {
+        method: 'PATCH',
+        role: 'marketing',
+        body: {
+          content: {
+            headline: 'Guaranteed admission MBA',
+            description: 'Join our webinar and you will get accepted.',
+            cta: 'Register',
+            displayUrl: 'connected.example.edu/events',
+          },
+        },
+      }),
+      { params: Promise.resolve({ id: 'asset_ad_meta' }) }
+    );
+    expect(editRes.status).toBe(200);
+
+    const approveRes = await approveAsset(
+      makeRequest('http://localhost/api/campaign/assets/asset_ad_meta/approve', {
+        method: 'POST',
+        role: 'marketing',
+      }),
+      { params: Promise.resolve({ id: 'asset_ad_meta' }) }
+    );
+    expect(approveRes.status).toBe(422);
+    const approveData = (await approveRes.json()) as {
+      issues: Array<{ code: string }>;
+    };
+    expect(
+      approveData.issues.some((i) => i.code === 'PROMISES_ADMISSION_OR_OUTCOME')
+    ).toBe(true);
+  });
+
+  it('clears stale draft assets and reverts status when channel selection changes after drafts exist', async () => {
+    await submitBrief(
+      makeRequest('http://localhost/api/campaign/brief', {
+        method: 'POST',
+        role: 'marketing',
+        body: DEFAULT_BRIEF,
+      })
+    );
+    const approved = await approvePlan(
+      makeRequest('http://localhost/api/campaign/plan/approve', {
+        method: 'POST',
+        role: 'marketing',
+      })
+    );
+    const approvedData = await approved.json();
+    expect(approvedData.campaign.assets.length).toBeGreaterThan(0);
+
+    const nextOptions = approvedData.campaign.recommendations.map(
+      (opt: { id: string; selected: boolean; budget: number; channelId: string }) => ({
+        id: opt.id,
+        selected: opt.channelId === 'organic' ? true : opt.selected,
+        budget: opt.budget,
+      })
+    );
+
+    const updateRes = await updatePlan(
+      makeRequest('http://localhost/api/campaign/plan', {
+        method: 'PATCH',
+        role: 'marketing',
+        body: { options: nextOptions },
+      })
+    );
+    expect(updateRes.status).toBe(200);
+    const updatedData = await updateRes.json();
+    expect(updatedData.campaign.planApprovedAt).toBeNull();
+    expect(updatedData.campaign.assets).toHaveLength(0);
+    expect(updatedData.campaign.status).toBe('plan_review');
+  });
+});
+
+describe('TextGenerator Provider Tracking', () => {
+  it('records template as providerUsed when LLMTextGenerator falls back without a key', async () => {
+    const llm = new LLMTextGenerator({ apiKey: '' });
+    const options = generateRecommendations(DEFAULT_BRIEF).slice(0, 1);
+    const assets = await generateAllDraftAssets(DEFAULT_BRIEF, options, llm);
+
+    expect(assets.length).toBe(3); // 1 ad copy + landing page + registration form
+    for (const asset of assets) {
+      expect(asset.providerUsed).toBe('template');
+    }
+    expect(llm.lastProviderUsed).toBe('template');
   });
 });
 
