@@ -390,16 +390,83 @@ function AdCopyEditor({
         </div>
       </div>
 
-      <div className="ad-preview">
-        <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-          Live {asset.channelName} Preview
+      <div className="preview-shell">
+        <div className="preview-label">
+          <span>Live {asset.channelName} Preview</span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            style={{ fontSize: 11.5, padding: '2px 8px' }}
+            onClick={() =>
+              onChange({
+                ...value,
+                headline:
+                  asset.channelId === 'google_search'
+                    ? 'Guaranteed Admission to Our Online MBA Program Today'
+                    : `Guaranteed Admission — ${value.headline}`,
+              })
+            }
+            title="Insert sample non-compliant text to test the server 422 gate"
+          >
+            Test Violation
+          </button>
         </div>
-        <div className="ad-preview-url">{value.displayUrl}</div>
-        <div className="ad-preview-headline">{value.headline || 'Headline preview'}</div>
-        <div className="ad-preview-desc">{value.description || 'Description preview'}</div>
-        <div style={{ marginTop: 10 }}>
-          <span className="badge badge-navy">{value.cta || 'Register'}</span>
-        </div>
+
+        {asset.channelId === 'google_search' ? (
+          <div className="serp-card">
+            <div className="serp-meta">
+              <span className="serp-sponsored">Sponsored</span>
+              <span>·</span>
+              <span>https://{value.displayUrl || 'connected.example.edu/events'}</span>
+            </div>
+            <div className="serp-headline">{value.headline || 'Headline preview'}</div>
+            <div className="serp-desc">{value.description || 'Description preview'}</div>
+          </div>
+        ) : asset.channelId === 'email' ? (
+          <div className="email-card">
+            <div className="email-header">
+              <div>
+                <strong>From:</strong> Connected University &lt;events@connected.example.edu&gt;
+              </div>
+              <div>
+                <strong>Subject:</strong> {value.headline || 'Subject line preview'}
+              </div>
+            </div>
+            <div className="email-body">
+              <p style={{ marginBottom: 12 }}>{value.description || 'Email preview text'}</p>
+              <span className="badge badge-navy">{value.cta || 'RSVP Today'}</span>
+            </div>
+          </div>
+        ) : (
+          <div className="social-card">
+            <div className="social-header">
+              <div className="social-avatar">CU</div>
+              <div>
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink)' }}>
+                  Connected University
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                  {asset.channelId === 'organic' ? 'Organic post' : 'Sponsored'} ·{' '}
+                  {value.displayUrl || 'connected.example.edu/events'}
+                </div>
+              </div>
+            </div>
+            <div className="social-body">{value.description || 'Post copy preview'}</div>
+            <div className="social-footer">
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>
+                  {value.headline || 'Headline preview'}
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                  {value.displayUrl || 'connected.example.edu/events'}
+                </div>
+              </div>
+              <span className="badge badge-navy" style={{ flexShrink: 0 }}>
+                {value.cta || 'Register'}
+              </span>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

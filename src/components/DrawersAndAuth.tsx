@@ -4,7 +4,28 @@ import { useState } from 'react';
 import { formatEventDate } from '@/lib/constants';
 import { parseAgentCommand, ParsedAgentIntent } from '@/lib/agent-parser';
 import { AuditLogEntry, EventBrief } from '@/lib/types';
-import { Bot, CheckCircle2, Send, ShieldAlert, X } from 'lucide-react';
+import { Bot, CheckCircle2, Download, Send, ShieldAlert, X } from 'lucide-react';
+
+type AuditFilter = 'all' | 'approvals' | 'edits' | 'launches' | 'denied';
+
+function matchesAuditFilter(entry: AuditLogEntry, filter: AuditFilter): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'approvals') {
+    return entry.action === 'plan_approved' || entry.action === 'asset_approved';
+  }
+  if (filter === 'edits') {
+    return entry.action === 'asset_edited' || entry.action === 'asset_regenerated' || entry.action === 'plan_updated';
+  }
+  if (filter === 'launches') {
+    return entry.action === 'campaign_launched';
+  }
+  return entry.action === 'access_denied';
+}
+
+function escapeCsvCell(value: string): string {
+  const safe = value.replace(/"/g, '""');
+  return `"${safe}"`;
+}
 
 export function AuditDrawer({
   entries,
@@ -13,6 +34,34 @@ export function AuditDrawer({
   entries: AuditLogEntry[];
   onClose: () => void;
 }) {
+  const [filter, setFilter] = useState<AuditFilter>('all');
+  const filteredEntries = entries.filter((entry) => matchesAuditFilter(entry, filter));
+
+  const handleExportCsv = () => {
+    const header = ['timestamp', 'action', 'target', 'userName', 'userEmail', 'role', 'details'];
+    const rows = filteredEntries.map((e) =>
+      [e.timestamp, e.action, e.target, e.userName, e.userEmail, e.role, e.details]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+    const csv = [header.join(','), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `edmo-360-audit-log-${filter}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const filterTabs: Array<{ id: AuditFilter; label: string }> = [
+    { id: 'all', label: `All (${entries.length})` },
+    { id: 'approvals', label: 'Approvals' },
+    { id: 'edits', label: 'Edits' },
+    { id: 'launches', label: 'Launches' },
+    { id: 'denied', label: 'Denied' },
+  ];
+
   return (
     <div className="drawer-backdrop" onClick={onClose}>
       <aside className="drawer-panel" onClick={(e) => e.stopPropagation()}>
@@ -23,18 +72,47 @@ export function AuditDrawer({
               Every brief save, edit, approval, launch, and blocked access attempt.
             </p>
           </div>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close audit log">
-            <X size={16} />
-          </button>
+          <div className="row" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={handleExportCsv}
+              disabled={filteredEntries.length === 0}
+              title="Download visible audit entries as CSV"
+            >
+              <Download size={13} />
+              CSV
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close audit log">
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
         <div className="drawer-body">
-          {entries.length === 0 ? (
+          <div className="filter-pills" role="tablist" aria-label="Filter audit events">
+            {filterTabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={filter === tab.id}
+                className={`filter-pill ${filter === tab.id ? 'active' : ''}`}
+                onClick={() => setFilter(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {filteredEntries.length === 0 ? (
             <p className="card-subtitle" style={{ padding: '20px 0' }}>
-              No audit events recorded yet. Actions you take in the planner will appear here.
+              {entries.length === 0
+                ? 'No audit events recorded yet. Actions you take in the planner will appear here.'
+                : 'No audit events match this filter.'}
             </p>
           ) : (
-            entries.map((entry) => (
+            filteredEntries.map((entry) => (
               <div key={entry.id} className="audit-entry">
                 <div className="audit-entry-top">
                   <span
@@ -196,6 +274,23 @@ export function AgentChatDrawer({
         </div>
 
         <form onSubmit={handleSend} className="drawer-footer">
+          <div className="chip-row" aria-label="Quick prompts">
+            {[
+              { label: 'Plan MBA webinar', value: 'Plan a webinar for the Online MBA on Jan 14 with $4,000' },
+              { label: 'Status', value: 'Status' },
+              { label: 'Approve plan', value: 'Approve plan' },
+              { label: 'Launch', value: 'Launch' },
+            ].map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                className="prompt-chip"
+                onClick={() => setInput(chip.value)}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
           <div style={{ display: 'flex', gap: 8 }}>
             <input
               className="input"

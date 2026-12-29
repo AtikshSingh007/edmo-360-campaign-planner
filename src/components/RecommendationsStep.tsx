@@ -4,7 +4,16 @@ import { useEffect, useState } from 'react';
 import { formatCurrency, formatEventDate } from '@/lib/constants';
 import { calculatePlanTotals, computeEstimatedRegistrations } from '@/lib/recommendations';
 import { CampaignOption, EventBrief } from '@/lib/types';
-import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, Save } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, Save, SlidersHorizontal } from 'lucide-react';
+
+const CHANNEL_COLORS: Record<string, string> = {
+  google_search: '#122b46',
+  linkedin: '#2f5d8c',
+  meta: '#4f7ea8',
+  retargeting: '#156e52',
+  email: '#9a5b0a',
+  organic: '#7c8694',
+};
 
 interface RecommendationsStepProps {
   brief: EventBrief;
@@ -34,6 +43,7 @@ export function RecommendationsStep({
   }, [options]);
 
   const totals = calculatePlanTotals(draftOptions, brief);
+  const selectedOptions = draftOptions.filter((o) => o.selected);
 
   const updateOption = (id: string, patch: Partial<Pick<CampaignOption, 'selected' | 'budget'>>) => {
     setDirty(true);
@@ -45,6 +55,42 @@ export function RecommendationsStep({
         return {
           ...opt,
           selected: nextSelected,
+          budget: nextBudget,
+          estimatedRegistrations: computeEstimatedRegistrations(nextBudget, opt.costPerRegistration),
+        };
+      })
+    );
+  };
+
+  /**
+   * Reallocates the paid budget cap across selected paid channels weighted
+   * inversely by CPR to maximize projected registrations within cap.
+   */
+  const handleAutoRebalance = () => {
+    const selectedPaid = draftOptions.filter((o) => o.selected && o.category === 'paid');
+    if (selectedPaid.length === 0 || brief.paidBudget <= 0) return;
+
+    const weights = selectedPaid.map((o) => 1 / Math.max(1, o.costPerRegistration));
+    const weightSum = weights.reduce((sum, w) => sum + w, 0);
+    let allocated = 0;
+
+    const nextBudgets = new Map<string, number>();
+    selectedPaid.forEach((opt, idx) => {
+      const isLast = idx === selectedPaid.length - 1;
+      const share = isLast
+        ? Math.max(0, brief.paidBudget - allocated)
+        : Math.round(((brief.paidBudget * weights[idx]) / weightSum) / 25) * 25;
+      allocated += share;
+      nextBudgets.set(opt.id, share);
+    });
+
+    setDirty(true);
+    setDraftOptions((prev) =>
+      prev.map((opt) => {
+        const nextBudget = nextBudgets.get(opt.id);
+        if (nextBudget === undefined) return opt;
+        return {
+          ...opt,
           budget: nextBudget,
           estimatedRegistrations: computeEstimatedRegistrations(nextBudget, opt.costPerRegistration),
         };
@@ -155,13 +201,78 @@ export function RecommendationsStep({
         </div>
       </div>
 
+      {/* Registration Share Breakdown */}
+      {selectedOptions.length > 0 && totals.totalEstimatedRegistrations > 0 && (
+        <div className="mix-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+            <div>
+              <div className="stat-label">Projected Registration Mix</div>
+              <div className="card-subtitle">
+                Share of {totals.totalEstimatedRegistrations} projected registrations across selected channels
+              </div>
+            </div>
+            {(totals.overBudget || !totals.meetsGoal) &&
+              brief.paidBudget > 0 &&
+              selectedOptions.some((o) => o.category === 'paid') && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleAutoRebalance}
+                  disabled={busy}
+                >
+                  <SlidersHorizontal size={13} />
+                  Auto-Rebalance Paid Spend
+                </button>
+              )}
+          </div>
+
+          <div className="mix-bar" role="img" aria-label="Projected registrations by channel">
+            {selectedOptions.map((opt) => {
+              const pct = (opt.estimatedRegistrations / totals.totalEstimatedRegistrations) * 100;
+              if (pct <= 0) return null;
+              return (
+                <div
+                  key={opt.id}
+                  className="mix-segment"
+                  title={`${opt.channelName}: ${opt.estimatedRegistrations} est. regs (${Math.round(pct)}%)`}
+                  style={{
+                    width: `${pct}%`,
+                    background: CHANNEL_COLORS[opt.channelId] ?? 'var(--navy)',
+                  }}
+                />
+              );
+            })}
+          </div>
+
+          <div className="mix-legend">
+            {selectedOptions.map((opt) => {
+              const pct = Math.round(
+                (opt.estimatedRegistrations / totals.totalEstimatedRegistrations) * 100
+              );
+              return (
+                <span key={opt.id} className="mix-legend-item">
+                  <span
+                    className="mix-dot"
+                    style={{ background: CHANNEL_COLORS[opt.channelId] ?? 'var(--navy)' }}
+                  />
+                  <span>
+                    <strong style={{ color: 'var(--ink)' }}>{opt.channelName.split(' ')[0]}</strong>{' '}
+                    {opt.estimatedRegistrations} ({pct}%)
+                  </span>
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {totals.overBudget && (
         <div className="alert alert-warning" style={{ marginBottom: 16 }}>
           <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
           <div>
             Selected paid budget ({formatCurrency(totals.totalPaidBudget)}) exceeds the brief&apos;s{' '}
             {formatCurrency(totals.paidBudgetCap)} cap. You can lower channel allocations below or
-            proceed if leadership approved the extra spend.
+            use <strong>Auto-Rebalance Paid Spend</strong>.
           </div>
         </div>
       )}
