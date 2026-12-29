@@ -1,0 +1,144 @@
+# EDMO 360 Campaign Planner — Connected University
+
+An agentic admissions campaign planner for **Connected University** (`connected.example.edu`). Marketing users turn an event brief into approved, compliance-checked, ready-to-launch multi-channel campaigns — with **server-enforced** gates, RBAC, audit logging, an offline-first text generation interface, and an optional plain-language Agent Chat panel.
+
+Built for the **SDE Intern Assignment: EDMO 360 Campaign Planner**.
+
+---
+
+## Setup (4 Commands)
+
+```bash
+git clone https://github.com/AtikshSingh007/edmo-360-campaign-planner.git
+cd edmo-360-campaign-planner
+npm install
+npm run dev
+```
+
+Open `http://localhost:3000`. No API keys or external database are required to run locally — the app uses an offline `TemplateTextGenerator` and a persistent JSON store (`.data/edmo-store.json`).
+
+### Optional LLM Provider
+Copy `.env.example` to `.env.local` and set:
+```bash
+TEXT_GENERATOR_PROVIDER=llm
+LLM_API_KEY=your-key-here
+LLM_BASE_URL=https://api.openai.com/v1
+LLM_MODEL=gpt-4o-mini
+```
+Never commit `.env.local` or real keys.
+
+### Run Tests & Build
+```bash
+npm run typecheck
+npm test
+npm run build
+```
+
+---
+
+## Features Implemented
+
+1. **Event Brief** — Form for event type, academic program, title, date/time, target audience, registration goal, and paid media budget (with a sample brief loader).
+2. **Channel Recommendations** — Generates **6 options** (`Google Search`, `LinkedIn`, `Meta`, `Retargeting`, `Email Nurture`, `Organic Social`) with target audience, rationale, editable budget, benchmark cost per registration (CPR), and estimated registrations (`round(budget ÷ CPR)`). Displays live totals vs. registration goal and paid budget cap.
+3. **Draft Assets** — Generates channel-specific ad copy, one landing page, and one registration form behind a unified `TextGenerator` interface (`TemplateTextGenerator` + optional `LLMTextGenerator`). Every asset supports **edit**, **regenerate**, and **approve**.
+4. **Compliance Checks (Server & UI)** — Blocks approval (`HTTP 422`) when:
+   - Copy exceeds the channel limit (e.g., Google Search headline **30 chars**, description **90 chars**).
+   - Text promises admission or outcomes (e.g., *"guaranteed admission"*, *"will get accepted"*, *"100% job placement"*, *"guaranteed salary"*).
+   - The registration form lacks an **email-consent** checkbox field.
+5. **Gated Launch Confirmation** — Server blocks launch (`HTTP 409`) until **every** asset passes checks and is approved, plus explicit confirmation checkbox. Simulated launch publishes tracking URLs (`events.connected.example.edu/...`) and lists everything that went live.
+6. **Roles & Audit Log** —
+   - **Marketing** (`maya.chen@connected.example.edu`): full access.
+   - **Admissions Advisor** (`david.ortiz@connected.example.edu`): blocked in both the UI and **every** planner/audit API route (`HTTP 403 Forbidden`), with blocked attempts recorded in the audit log.
+   - Audit drawer records every brief save, plan update/approval, draft edit/regeneration/approval, launch, reset, and denied access with user, role, email, timestamp, and details.
+7. **Stretch — Agent Chat Panel** — Slide-over chat parses plain-language commands such as `"Plan a webinar for the Online MBA on Jan 14 with $4,000"` and requires a **Confirm & Execute** click before modifying state, approving, or launching.
+
+---
+
+## Architecture Sketch
+
+```mermaid
+flowchart LR
+  UI["Next.js React UI<br/>(Brief / Plan / Drafts / Launch / Chat / Audit)"]
+  API["Next.js Route Handlers<br/>(/api/session, /api/campaign/*, /api/audit)"]
+  RBAC["Server RBAC Middleware<br/>(requireMarketingAccess -> 403)"]
+  RULES["Domain Services<br/>(compliance.ts, recommendations.ts)"]
+  GEN["TextGenerator Interface"]
+  TPL["TemplateTextGenerator<br/>(Offline Default)"]
+  LLM["LLMTextGenerator<br/>(Optional Env Key)"]
+  STORE["Atomic JSON File Store<br/>(.data/edmo-store.json | /tmp on Vercel)"]
+
+  UI --> API
+  API --> RBAC
+  RBAC --> RULES
+  API --> GEN
+  GEN --> TPL
+  GEN --> LLM
+  API --> STORE
+```
+
+### API Surface
+| Method | Route | Purpose & Server Enforcement |
+| --- | --- | --- |
+| `GET/POST` | `/api/session` | Reads or switches demo role (`marketing` / `admissions`), sets HTTP-only cookie |
+| `GET` | `/api/campaign` | Returns campaign state, calculated totals, and audit log (`403` for admissions) |
+| `POST` | `/api/campaign/brief` | Validates brief with Zod, generates 6 channel recommendations |
+| `PATCH` | `/api/campaign/plan` | Saves channel toggles & editable budgets, recomputes est. registrations |
+| `POST` | `/api/campaign/plan/approve` | Requires ≥1 selected channel, generates all draft assets via `TextGenerator` |
+| `PATCH` | `/api/campaign/assets/[id]` | Saves edit, resets approval status to `draft`, re-runs compliance checks |
+| `POST` | `/api/campaign/assets/[id]/regenerate` | Regenerates asset variant via `TextGenerator`, resets approval |
+| `POST` | `/api/campaign/assets/[id]/approve` | **Step 4 Gate:** Re-runs checks; returns `422` if any check fails |
+| `POST` | `/api/campaign/launch` | **Launch Gate:** Requires confirmation + 100% approved & passing assets (`409` otherwise) |
+| `POST` | `/api/campaign/reset` | Resets campaign workspace while preserving audit log history |
+| `GET` | `/api/audit` | Returns audit log (`403` for admissions) |
+
+---
+
+## Data Model
+
+Defined in [`src/lib/types.ts`](src/lib/types.ts):
+
+- **`CampaignState`**: `id`, `status` (`brief | plan_review | draft_review | ready_to_launch | launched`), `brief`, `recommendations[]`, `planApprovedAt`, `planApprovedBy`, `assets[]`, `launch`, `generatorProvider`, `updatedAt`.
+- **`EventBrief`**: `eventType`, `program`, `title`, `dateTime`, `audience`, `registrationGoal`, `paidBudget`.
+- **`CampaignOption`**: `id`, `channelId`, `channelName`, `category` (`paid | owned`), `audience`, `reason`, `budget`, `costPerRegistration`, `estimatedRegistrations`, `selected`.
+- **`CampaignAsset`** (discriminated union):
+  - `AdCopyAsset` (`headline`, `description`, `cta`, `displayUrl`, `headlineLimit`, `descriptionLimit`)
+  - `LandingPageAsset` (`headline`, `subheadline`, `body`, `highlights[]`, `ctaText`, `contactEmail`)
+  - `RegistrationFormAsset` (`title`, `description`, `submitLabel`, `fields[]`)
+  - Shared fields: `id`, `label`, `status` (`draft | approved`), `version`, `providerUsed`, `checks` (`passed`, `issues[]`).
+- **`LaunchRecord`**: `referenceId`, `launchedAt`, `launchedBy`, `totalBudget`, `totalEstimatedRegistrations`, `landingPageUrl`, `formUrl`, `channels[]`.
+- **`AuditLogEntry`**: `id`, `timestamp`, `userId`, `userName`, `userEmail`, `role`, `action`, `target`, `details`.
+
+---
+
+## Key Decisions
+
+1. **Server-side enforcement over UI-only checks**: Every role restriction (`403`), compliance rule (`422`), and launch gate (`409`) runs inside the Route Handlers, so bypassing the browser UI cannot approve non-compliant copy or launch unapproved campaigns.
+2. **Editing invalidates approval**: Any edit or regeneration automatically resets `status` back to `draft` and clears `launch`, preventing unreviewed changes from slipping through.
+3. **One `TextGenerator` interface, two providers**: `TemplateTextGenerator` works 100% offline with deterministic, compliant variants; `LLMTextGenerator` uses any OpenAI-compatible endpoint via `LLM_API_KEY` and safely falls back to templates if unconfigured or unavailable.
+4. **Atomic file store with Vercel compatibility**: Writes go to a temp file followed by `fs.renameSync` to avoid corruption. On Vercel serverless, the store transparently switches to `/tmp/edmo-360-store.json`.
+5. **Vanilla CSS design system**: Clean editorial academic palette (ivory `#F7F6F2`, university navy `#122B46`, emerald `#156E52`, hairline borders) with zero extra CSS build dependencies.
+
+---
+
+## What I Would Build Next
+
+- **Real database persistence**: Swap the JSON store adapter for Postgres (Prisma/Drizzle) or Vercel KV to support multi-instance production deployments and multiple concurrent campaigns.
+- **Real SSO authentication**: Replace the demo role switcher cookie/header with NextAuth/OIDC backed by university identity groups (`marketing` vs. `admissions`).
+- **Live preview & A/B variants**: Generate multiple ad variants per channel and allow side-by-side comparison before approving.
+- **LLM-assisted compliance review**: Combine deterministic regex/length rules with a secondary semantic compliance check for subtle outcome claims.
+- **Ad platform integrations**: Replace simulated launch with real connectors for Google Ads, Meta Marketing API, LinkedIn Campaign Manager, and CRM webhooks.
+
+---
+
+## Deployment (Vercel)
+
+This project is pre-configured for **Vercel** (`vercel.json` + Next.js App Router).
+1. Import the GitHub repository in [vercel.com/new](https://vercel.com/new).
+2. Click **Deploy** (zero required environment variables; offline template generator works out of the box).
+3. *(Optional)* Add `TEXT_GENERATOR_PROVIDER=llm` and `LLM_API_KEY` in Vercel Project Settings to enable live LLM generation.
+
+---
+
+## AI Tooling Note
+
+AI coding assistance was used to scaffold the Next.js project structure, draft the initial TypeScript domain types/route handlers, author the Vanilla CSS styling, and write the initial Vitest suite. All requirements, server-side security/compliance gates, API contracts, and UI flows were reviewed, verified with automated tests (`npm test`), type-checked (`npm run typecheck`), and built cleanly (`npm run build`).
