@@ -12,6 +12,7 @@ import { POST as regenerateAsset } from '@/app/api/campaign/assets/[id]/regenera
 import { POST as approveAsset } from '@/app/api/campaign/assets/[id]/approve/route';
 import { POST as launchCampaign } from '@/app/api/campaign/launch/route';
 import { GET as getAudit } from '@/app/api/audit/route';
+import { POST as parseAgentRoute } from '@/app/api/agent/parse/route';
 import { parseAgentCommand } from '@/lib/agent-parser';
 import { checkAdCopy, checkLandingPage, checkRegistrationForm } from '@/lib/compliance';
 import { DEFAULT_BRIEF } from '@/lib/constants';
@@ -497,5 +498,41 @@ describe('Agent Chat Parser (Stretch Goal)', () => {
     expect(intent.brief?.program).toBe('Online MBA');
     expect(intent.brief?.paidBudget).toBe(4000);
     expect(intent.brief?.dateTime).toContain('-01-14');
+  });
+
+  it('forbids Admissions advisors from calling POST /api/agent/parse (HTTP 403)', async () => {
+    const res = await parseAgentRoute(
+      makeRequest('http://localhost/api/agent/parse', {
+        method: 'POST',
+        role: 'admissions',
+        body: { message: 'Plan a webinar for Online MBA with $4,000' },
+      })
+    );
+    expect(res.status).toBe(403);
+  });
+
+  it('falls back to local parser on POST /api/agent/parse when no LLM key is configured', async () => {
+    const prevProvider = process.env.TEXT_GENERATOR_PROVIDER;
+    const prevKey = process.env.LLM_API_KEY;
+    delete process.env.TEXT_GENERATOR_PROVIDER;
+    delete process.env.LLM_API_KEY;
+
+    try {
+      const res = await parseAgentRoute(
+        makeRequest('http://localhost/api/agent/parse', {
+          method: 'POST',
+          role: 'marketing',
+          body: { message: 'Plan a webinar for the Online MBA on Jan 14 with $4,000' },
+        })
+      );
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      expect(data.source).toBe('local');
+      expect(data.intent.type).toBe('plan_brief');
+      expect(data.intent.brief.paidBudget).toBe(4000);
+    } finally {
+      if (prevProvider !== undefined) process.env.TEXT_GENERATOR_PROVIDER = prevProvider;
+      if (prevKey !== undefined) process.env.LLM_API_KEY = prevKey;
+    }
   });
 });

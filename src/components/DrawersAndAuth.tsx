@@ -150,6 +150,7 @@ interface ChatMessage {
   pendingIntent?: ParsedAgentIntent;
   confirmed?: boolean;
   errorText?: string;
+  source?: 'llm' | 'local';
 }
 
 export function AgentChatDrawer({
@@ -167,6 +168,7 @@ export function AgentChatDrawer({
 }) {
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [thinking, setThinking] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome',
@@ -175,23 +177,49 @@ export function AgentChatDrawer({
     },
   ]);
 
-  const handleSend = (e: React.FormEvent) => {
+  const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim()) return;
+    if (!input.trim() || thinking) return;
     const text = input.trim();
-    const intent = parseAgentCommand(text);
+    setInput('');
+    setMessages((prev) => [...prev, { id: `u_${Date.now()}`, sender: 'user', text }]);
+    setThinking(true);
+
+    let intent: ParsedAgentIntent;
+    let source: 'llm' | 'local' = 'local';
+
+    try {
+      const res = await fetch('/api/agent/parse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: text }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          intent: ParsedAgentIntent;
+          source?: 'llm' | 'local';
+        };
+        intent = data.intent;
+        source = data.source === 'llm' ? 'llm' : 'local';
+      } else {
+        intent = parseAgentCommand(text);
+      }
+    } catch {
+      intent = parseAgentCommand(text);
+    } finally {
+      setThinking(false);
+    }
 
     setMessages((prev) => [
       ...prev,
-      { id: `u_${Date.now()}`, sender: 'user', text },
       {
         id: `a_${Date.now() + 1}`,
         sender: 'assistant',
         text: intent.type === 'status' ? statusSummary : intent.summary,
         pendingIntent: intent.type === 'unknown' || intent.type === 'status' ? undefined : intent,
+        source,
       },
     ]);
-    setInput('');
   };
 
   const handleConfirm = async (msgId: string, intent: ParsedAgentIntent) => {
@@ -232,7 +260,7 @@ export function AgentChatDrawer({
             <Bot size={18} color="var(--navy)" />
             <div>
               <h2 className="card-title">Agent Assistant</h2>
-              <p className="card-subtitle">Human-in-the-loop chat commands</p>
+              <p className="card-subtitle">Human-in-the-loop chat (LLM + offline fallback)</p>
             </div>
           </div>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close agent chat">
@@ -245,6 +273,11 @@ export function AgentChatDrawer({
             {messages.map((msg) => (
               <div key={msg.id} className={`chat-bubble ${msg.sender}`}>
                 <div style={{ whiteSpace: 'pre-line' }}>{msg.text}</div>
+                {msg.source && (
+                  <div style={{ marginTop: 6, fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                    Parsed via {msg.source === 'llm' ? 'LLM (online)' : 'local parser (offline)'}
+                  </div>
+                )}
                 {msg.pendingIntent && !msg.confirmed && (
                   <div style={{ marginTop: 10 }}>
                     <button
@@ -270,6 +303,11 @@ export function AgentChatDrawer({
                 )}
               </div>
             ))}
+            {thinking && (
+              <div className="chat-bubble assistant" style={{ color: 'var(--ink-muted)' }}>
+                Parsing your request…
+              </div>
+            )}
           </div>
         </div>
 
@@ -286,6 +324,7 @@ export function AgentChatDrawer({
                 type="button"
                 className="prompt-chip"
                 onClick={() => setInput(chip.value)}
+                disabled={thinking}
               >
                 {chip.label}
               </button>
@@ -297,8 +336,9 @@ export function AgentChatDrawer({
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder='Plan a webinar for Online MBA on Jan 14 with $4,000'
+              disabled={thinking}
             />
-            <button type="submit" className="btn btn-primary btn-sm">
+            <button type="submit" className="btn btn-primary btn-sm" disabled={thinking}>
               <Send size={14} />
             </button>
           </div>
