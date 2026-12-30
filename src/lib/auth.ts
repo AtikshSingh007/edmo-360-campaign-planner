@@ -20,7 +20,7 @@ function parseRole(raw: unknown): UserRole | null {
 }
 
 export function isDemoLoginEnabled(): boolean {
-  return process.env.NODE_ENV !== 'production' && process.env.ALLOW_DEMO_LOGIN === 'true';
+  return process.env.ALLOW_DEMO_LOGIN === 'true';
 }
 
 export function isLoginRateLimited(email: string): boolean {
