@@ -13,6 +13,7 @@ import { POST as approveAsset } from '@/app/api/campaign/assets/[id]/approve/rou
 import { POST as launchCampaign } from '@/app/api/campaign/launch/route';
 import { GET as getAudit } from '@/app/api/audit/route';
 import { POST as parseAgentRoute } from '@/app/api/agent/parse/route';
+import { POST as runAgentRoute } from '@/app/api/agent/run/route';
 import { parseAgentCommand } from '@/lib/agent-parser';
 import { checkAdCopy, checkLandingPage, checkRegistrationForm } from '@/lib/compliance';
 import { DEFAULT_BRIEF } from '@/lib/constants';
@@ -536,3 +537,93 @@ describe('Agent Chat Parser (Stretch Goal)', () => {
     }
   });
 });
+
+describe('Campaign Runner Agent (POST /api/agent/run)', () => {
+  let tmpDir: string;
+  let storeFile: string;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edmo-agent-test-'));
+    storeFile = path.join(tmpDir, 'store.json');
+    process.env.EDMO_STORE_PATH = storeFile;
+  });
+
+  afterEach(() => {
+    delete process.env.EDMO_STORE_PATH;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('forbids Admissions advisors from running the campaign agent (HTTP 403)', async () => {
+    const res = await runAgentRoute(
+      makeRequest('http://localhost/api/agent/run', {
+        method: 'POST',
+        role: 'admissions',
+        body: { prompt: 'Plan a webinar for the Online MBA on Jan 14 with $4,000' },
+      })
+    );
+    expect(res.status).toBe(403);
+    const store = readStore(storeFile);
+    expect(store.auditLog.some((e) => e.action === 'access_denied')).toBe(true);
+  });
+
+  it('runs brief → optimize → drafts → compliance checks and pauses before launch', async () => {
+    const res = await runAgentRoute(
+      makeRequest('http://localhost/api/agent/run', {
+        method: 'POST',
+        role: 'marketing',
+        body: {
+          prompt: 'Plan a webinar for MS in Data Science on Feb 10 with $5,000',
+          mode: 'plan_and_draft',
+          autoRebalance: true,
+          autoApproveCompliant: true,
+        },
+      })
+    );
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.run.status).toBe('awaiting_launch_confirmation');
+    expect(data.run.steps.length).toBeGreaterThanOrEqual(5);
+    expect(data.campaign.brief.program).toBe('MS in Data Science');
+    expect(data.campaign.brief.paidBudget).toBe(5000);
+    expect(data.campaign.recommendations).toHaveLength(6);
+    expect(data.campaign.assets.length).toBeGreaterThanOrEqual(3);
+    expect(data.campaign.launch).toBeNull();
+    expect(data.campaign.status).toBe('ready_to_launch');
+  });
+
+  it('requires confirmLaunch=true before agent can launch, then launches cleanly', async () => {
+    // First prepare the campaign with the agent
+    await runAgentRoute(
+      makeRequest('http://localhost/api/agent/run', {
+        method: 'POST',
+        role: 'marketing',
+        body: { prompt: 'Plan a webinar for the Online MBA on Jan 14 with $4,000' },
+      })
+    );
+
+    // Unconfirmed launch attempt must be rejected with 400
+    const unconfirmedRes = await runAgentRoute(
+      makeRequest('http://localhost/api/agent/run', {
+        method: 'POST',
+        role: 'marketing',
+        body: { mode: 'launch', confirmLaunch: false },
+      })
+    );
+    expect(unconfirmedRes.status).toBe(400);
+
+    // Confirmed launch succeeds
+    const launchRes = await runAgentRoute(
+      makeRequest('http://localhost/api/agent/run', {
+        method: 'POST',
+        role: 'marketing',
+        body: { mode: 'launch', confirmLaunch: true },
+      })
+    );
+    expect(launchRes.status).toBe(200);
+    const launchData = await launchRes.json();
+    expect(launchData.run.status).toBe('launched');
+    expect(launchData.campaign.status).toBe('launched');
+    expect(launchData.campaign.launch.referenceId).toMatch(/^EDMO-/);
+  });
+});
+

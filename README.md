@@ -130,15 +130,34 @@ Defined in [`src/lib/types.ts`](src/lib/types.ts):
 
 ---
 
-## Deployment (Vercel)
+## Deployment (100% Free — App + Agent)
 
-This project is pre-configured for **Vercel** (`vercel.json` + Next.js App Router).
+This project AND the autonomous Campaign Runner Agent (`POST /api/agent/run` + `POST /api/agent/parse`) run inside Next.js API routes, so you can deploy **both the UI and the agent for free** on **Vercel Hobby**.
+
 1. Import the GitHub repository in [vercel.com/new](https://vercel.com/new).
-2. Click **Deploy** (zero required environment variables; offline template generator works out of the box).
-3. *(Optional)* Add `TEXT_GENERATOR_PROVIDER=llm` and `LLM_API_KEY` in Vercel Project Settings to enable live LLM generation.
+2. Click **Deploy** — zero required environment variables! The offline template generator & campaign runner agent work out of the box at $0.
+3. *(Optional — Free Live LLM Power)* Add any OpenAI-compatible free tier key in Vercel **Settings → Environment Variables**:
+   - **Groq (Free Tier):**
+     - `TEXT_GENERATOR_PROVIDER=llm`
+     - `LLM_BASE_URL=https://api.groq.com/openai/v1`
+     - `LLM_MODEL=llama-3.3-70b-versatile`
+     - `LLM_API_KEY=<your-groq-key>`
+   - **Google AI Studio / Gemini (Free Tier, OpenAI-compatible):**
+     - `TEXT_GENERATOR_PROVIDER=llm`
+     - `LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai`
+     - `LLM_MODEL=gemini-2.0-flash`
+     - `LLM_API_KEY=<your-gemini-key>`
+   - **OpenRouter (Free Models):**
+     - `TEXT_GENERATOR_PROVIDER=llm`
+     - `LLM_BASE_URL=https://openrouter.ai/api/v1`
+     - `LLM_MODEL=meta-llama/llama-3.3-70b-instruct:free`
+     - `LLM_API_KEY=<your-openrouter-key>`
+
+> Never commit `.env.local` or real API keys to GitHub.
 
 ---
 
 ## AI Tooling Note
 
-AI coding assistance was used to scaffold the Next.js project structure, draft the initial TypeScript domain types/route handlers, author the Vanilla CSS styling, and write the initial Vitest suite. All requirements, server-side security/compliance gates, API contracts, and UI flows were reviewed, verified with automated tests (`npm test`), type-checked (`npm run typecheck`), and built cleanly (`npm run build`).
+AI coding assistance was used to scaffold the Next.js project structure, draft the initial TypeScript domain types/route handlers, author the Vanilla CSS styling, build the autonomous campaign runner agent (`src/lib/campaign-agent.ts`, `src/app/api/agent/run/route.ts`), and write the Vitest suite. All requirements, server-side security/compliance gates, API contracts, and UI flows were reviewed, verified with automated tests (`npm test`), type-checked (`npm run typecheck`), and built cleanly (`npm run build`).
+

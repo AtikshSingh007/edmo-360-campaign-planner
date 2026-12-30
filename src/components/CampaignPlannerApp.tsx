@@ -251,6 +251,62 @@ export function CampaignPlannerApp() {
     }
   };
 
+  const handleRunAgent = async (options: {
+    prompt?: string;
+    mode?: 'plan_and_draft' | 'launch';
+    confirmLaunch?: boolean;
+  }): Promise<{
+    run?: {
+      runId: string;
+      status: 'awaiting_review' | 'awaiting_launch_confirmation' | 'launched' | 'blocked';
+      summary: string;
+      steps: Array<{
+        id: string;
+        tool: string;
+        title: string;
+        status: 'done' | 'paused' | 'blocked' | 'skipped';
+        detail: string;
+      }>;
+      providerUsed: 'template' | 'llm';
+    };
+    error?: string;
+  }> => {
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await fetch('/api/agent/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: options.prompt,
+          mode: options.mode ?? 'plan_and_draft',
+          autoRebalance: true,
+          autoApproveCompliant: true,
+          confirmLaunch: options.confirmLaunch ?? false,
+        }),
+      });
+      const data = await res.json();
+      if (data.campaign && data.totals && data.auditLog) {
+        applyResponse(data);
+        if (data.campaign.launch || data.campaign.status === 'ready_to_launch') {
+          setActiveTab('launch');
+        } else if (data.campaign.assets.length > 0) {
+          setActiveTab('drafts');
+        } else if (data.campaign.recommendations.length > 0) {
+          setActiveTab('plan');
+        }
+      }
+      if (!res.ok) {
+        const msg = data.error ?? 'Agent run was blocked by the server.';
+        setError(msg);
+        return { run: data.run, error: msg };
+      }
+      return { run: data.run };
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleReset = async () => {
     setError(null);
     setBusy(true);
@@ -499,6 +555,7 @@ export function CampaignPlannerApp() {
           }}
           onConfirmApprovePlan={handleApprovePlan}
           onConfirmLaunch={handleLaunch}
+          onRunAgent={handleRunAgent}
         />
       )}
     </div>
