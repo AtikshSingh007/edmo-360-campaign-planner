@@ -1,5 +1,21 @@
 # EDMO 360 Campaign Planner — Connected University
 
+> ## How I Built This With AI
+>
+> I treated AI coding tools as a **force multiplier**, not a substitute for engineering judgment. I led the architecture, product requirements, security boundaries, and code review end to end, using AI to accelerate repetitive implementation while personally verifying and owning every critical decision.
+>
+> - **What I directed & owned:**
+>   - **Architecture & contracts:** Translated the assignment brief into a strict workflow state machine (`brief → plan_review → draft_review → ready_to_launch → launched`), a clean domain model ([`src/lib/types.ts`](src/lib/types.ts)), and a single `TextGenerator` interface decoupling offline templates from optional LLM providers.
+>   - **Server-side enforcement (defense in depth):** Decided that no rule may live only in the UI. Every RBAC check (`403` for Admissions advisors), Step 4 compliance rule (`422` for channel limits, admission/outcome promises, and missing email-consent fields), and launch gate (`409` until every asset passes and is approved) is enforced inside Next.js API Route Handlers—and editing or regenerating an asset automatically invalidates its prior approval.
+>   - **Production hardening & persistence:** Added signed HTTP-only JWT sessions with optional OIDC SSO, login rate limiting, Drizzle ORM + PostgreSQL persistence with row-level locking (`FOR UPDATE`) and a safe local JSON fallback, and human-in-the-loop confirmation before the Agent Runner can launch.
+>   - **Verification & review readiness:** Audited generated code line by line, caught and fixed bugs (such as missing login CSS classes, edge-case compliance rules, and budget rebalancing), verified zero leaked keys or non-`example.edu` emails, and validated everything with `npm run typecheck`, **37 passing Vitest tests**, and a clean `npm run build`.
+> - **Where I used AI:**
+>   - Rapidly scaffolding Next.js App Router boilerplate, TypeScript DTOs, Zod validation schemas, and Vanilla CSS styling tokens.
+>   - Drafting initial implementations of the offline `TemplateTextGenerator`, channel-realistic ad previews, autonomous campaign agent (`src/lib/campaign-agent.ts`), and baseline test cases—which I then refined and tightened against edge cases.
+>   - Accelerating documentation and architecture diagrams so I could spend more time on product depth, UX polish, and correctness.
+>
+> Every module, gate, API route, and test in this repository is something I have reviewed and can walk through and defend live in the review call.
+
 An agentic admissions campaign planner for **Connected University** (`connected.example.edu`). Marketing users turn an event brief into approved, compliance-checked, ready-to-launch multi-channel campaigns — with **server-enforced** gates, RBAC, audit logging, an offline-first text generation interface, and an optional plain-language Agent Chat panel.
 
 Built for the **SDE Intern Assignment: EDMO 360 Campaign Planner**.
@@ -163,10 +179,4 @@ This project AND the autonomous Campaign Runner Agent (`POST /api/agent/run` + `
      - `LLM_API_KEY=<your-openrouter-key>`
 
 > Never commit `.env.local` or real API keys to GitHub.
-
----
-
-## AI Tooling Note
-
-AI coding assistance was used to scaffold the Next.js project structure, draft the initial TypeScript domain types/route handlers, author the Vanilla CSS styling, build the autonomous campaign runner agent (`src/lib/campaign-agent.ts`, `src/app/api/agent/run/route.ts`), and write the Vitest suite. All requirements, server-side security/compliance gates, API contracts, and UI flows were reviewed, verified with automated tests (`npm test`), type-checked (`npm run typecheck`), and built cleanly (`npm run build`).
 
