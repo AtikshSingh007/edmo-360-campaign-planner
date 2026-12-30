@@ -16,7 +16,8 @@ import { POST as parseAgentRoute } from '@/app/api/agent/parse/route';
 import { POST as runAgentRoute } from '@/app/api/agent/run/route';
 import { parseAgentCommand } from '@/lib/agent-parser';
 import { checkAdCopy, checkLandingPage, checkRegistrationForm } from '@/lib/compliance';
-import { DEFAULT_BRIEF } from '@/lib/constants';
+import { signSessionToken } from '@/lib/auth';
+import { DEFAULT_BRIEF, DEMO_USERS, SESSION_COOKIE_NAME } from '@/lib/constants';
 import { calculatePlanTotals, generateRecommendations } from '@/lib/recommendations';
 import { readStore } from '@/lib/store';
 import {
@@ -26,12 +27,16 @@ import {
 } from '@/lib/text-generator';
 import { AdCopyAsset, RegistrationFormAsset } from '@/lib/types';
 
-function makeRequest(
+async function makeRequest(
   url: string,
   options: { method?: string; role?: 'marketing' | 'admissions'; body?: unknown } = {}
-): NextRequest {
+): Promise<NextRequest> {
   const headers: Record<string, string> = {};
-  if (options.role) headers['x-user-role'] = options.role;
+  if (options.role) {
+    process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-session-secret-for-vitest-only';
+    const token = await signSessionToken(DEMO_USERS[options.role]);
+    headers['cookie'] = `${SESSION_COOKIE_NAME}=${token}`;
+  }
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
 
   return new NextRequest(url, {
@@ -158,6 +163,7 @@ describe('API RBAC, Approval Gates, Launch Gate & Audit Log', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edmo-test-'));
     storeFile = path.join(tmpDir, 'store.json');
     process.env.EDMO_STORE_PATH = storeFile;
+    process.env.SESSION_SECRET = 'test-session-secret-for-vitest-only';
   });
 
   afterEach(() => {
@@ -167,12 +173,12 @@ describe('API RBAC, Approval Gates, Launch Gate & Audit Log', () => {
 
   it('forbids Admissions advisors from using the API (HTTP 403) and logs access_denied', async () => {
     const getRes = await getCampaign(
-      makeRequest('http://localhost/api/campaign', { role: 'admissions' })
+      await makeRequest('http://localhost/api/campaign', { role: 'admissions' })
     );
     expect(getRes.status).toBe(403);
 
     const briefRes = await submitBrief(
-      makeRequest('http://localhost/api/campaign/brief', {
+      await makeRequest('http://localhost/api/campaign/brief', {
         method: 'POST',
         role: 'admissions',
         body: DEFAULT_BRIEF,
@@ -181,31 +187,31 @@ describe('API RBAC, Approval Gates, Launch Gate & Audit Log', () => {
     expect(briefRes.status).toBe(403);
 
     const auditRes = await getAudit(
-      makeRequest('http://localhost/api/audit', { role: 'admissions' })
+      await makeRequest('http://localhost/api/audit', { role: 'admissions' })
     );
     expect(auditRes.status).toBe(403);
 
-    const store = readStore(storeFile);
+    const store = await readStore(storeFile);
     expect(store.auditLog.filter((e) => e.action === 'access_denied').length).toBe(3);
   });
 
   it('blocks asset approval on the server (422) when Google ad copy exceeds 30 chars', async () => {
     await submitBrief(
-      makeRequest('http://localhost/api/campaign/brief', {
+      await makeRequest('http://localhost/api/campaign/brief', {
         method: 'POST',
         role: 'marketing',
         body: DEFAULT_BRIEF,
       })
     );
     await approvePlan(
-      makeRequest('http://localhost/api/campaign/plan/approve', {
+      await makeRequest('http://localhost/api/campaign/plan/approve', {
         method: 'POST',
         role: 'marketing',
       })
     );
 
     const editRes = await editAsset(
-      makeRequest('http://localhost/api/campaign/assets/asset_ad_google_search', {
+      await makeRequest('http://localhost/api/campaign/assets/asset_ad_google_search', {
         method: 'PATCH',
         role: 'marketing',
         body: {
@@ -224,7 +230,7 @@ describe('API RBAC, Approval Gates, Launch Gate & Audit Log', () => {
     expect(editData.asset.checks.passed).toBe(false);
 
     const approveRes = await approveAsset(
-      makeRequest('http://localhost/api/campaign/assets/asset_ad_google_search/approve', {
+      await makeRequest('http://localhost/api/campaign/assets/asset_ad_google_search/approve', {
         method: 'POST',
         role: 'marketing',
       }),
@@ -235,27 +241,27 @@ describe('API RBAC, Approval Gates, Launch Gate & Audit Log', () => {
 
   it('blocks registration form approval on the server (422) when email-consent field is removed', async () => {
     await submitBrief(
-      makeRequest('http://localhost/api/campaign/brief', {
+      await makeRequest('http://localhost/api/campaign/brief', {
         method: 'POST',
         role: 'marketing',
         body: DEFAULT_BRIEF,
       })
     );
     await approvePlan(
-      makeRequest('http://localhost/api/campaign/plan/approve', {
+      await makeRequest('http://localhost/api/campaign/plan/approve', {
         method: 'POST',
         role: 'marketing',
       })
     );
 
-    const store = readStore(storeFile);
+    const store = await readStore(storeFile);
     const formAsset = store.campaign.assets.find(
       (a) => a.id === 'asset_registration_form'
     ) as RegistrationFormAsset;
     expect(formAsset).toBeDefined();
 
     await editAsset(
-      makeRequest('http://localhost/api/campaign/assets/asset_registration_form', {
+      await makeRequest('http://localhost/api/campaign/assets/asset_registration_form', {
         method: 'PATCH',
         role: 'marketing',
         body: {
@@ -269,7 +275,7 @@ describe('API RBAC, Approval Gates, Launch Gate & Audit Log', () => {
     );
 
     const approveRes = await approveAsset(
-      makeRequest('http://localhost/api/campaign/assets/asset_registration_form/approve', {
+      await makeRequest('http://localhost/api/campaign/assets/asset_registration_form/approve', {
         method: 'POST',
         role: 'marketing',
       }),
@@ -280,14 +286,14 @@ describe('API RBAC, Approval Gates, Launch Gate & Audit Log', () => {
 
   it('blocks launch (409) until every asset is approved, then succeeds and writes audit log', async () => {
     await submitBrief(
-      makeRequest('http://localhost/api/campaign/brief', {
+      await makeRequest('http://localhost/api/campaign/brief', {
         method: 'POST',
         role: 'marketing',
         body: DEFAULT_BRIEF,
       })
     );
     const planRes = await approvePlan(
-      makeRequest('http://localhost/api/campaign/plan/approve', {
+      await makeRequest('http://localhost/api/campaign/plan/approve', {
         method: 'POST',
         role: 'marketing',
       })
@@ -296,7 +302,7 @@ describe('API RBAC, Approval Gates, Launch Gate & Audit Log', () => {
 
     // Attempt launch before approving assets -> MUST be 409
     const blockedLaunch = await launchCampaign(
-      makeRequest('http://localhost/api/campaign/launch', {
+      await makeRequest('http://localhost/api/campaign/launch', {
         method: 'POST',
         role: 'marketing',
         body: { confirmed: true },
@@ -307,7 +313,7 @@ describe('API RBAC, Approval Gates, Launch Gate & Audit Log', () => {
     // Approve every generated asset
     for (const asset of planData.campaign.assets) {
       const res = await approveAsset(
-        makeRequest(`http://localhost/api/campaign/assets/${asset.id}/approve`, {
+        await makeRequest(`http://localhost/api/campaign/assets/${asset.id}/approve`, {
           method: 'POST',
           role: 'marketing',
         }),
@@ -318,7 +324,7 @@ describe('API RBAC, Approval Gates, Launch Gate & Audit Log', () => {
 
     // Launch now succeeds
     const liveRes = await launchCampaign(
-      makeRequest('http://localhost/api/campaign/launch', {
+      await makeRequest('http://localhost/api/campaign/launch', {
         method: 'POST',
         role: 'marketing',
         body: { confirmed: true },
@@ -339,7 +345,7 @@ describe('API RBAC, Approval Gates, Launch Gate & Audit Log', () => {
 
   it('forbids Admissions advisors on plan approval, asset mutations, and launch routes (HTTP 403)', async () => {
     const planApproveRes = await approvePlan(
-      makeRequest('http://localhost/api/campaign/plan/approve', {
+      await makeRequest('http://localhost/api/campaign/plan/approve', {
         method: 'POST',
         role: 'admissions',
       })
@@ -347,7 +353,7 @@ describe('API RBAC, Approval Gates, Launch Gate & Audit Log', () => {
     expect(planApproveRes.status).toBe(403);
 
     const editRes = await editAsset(
-      makeRequest('http://localhost/api/campaign/assets/asset_ad_google_search', {
+      await makeRequest('http://localhost/api/campaign/assets/asset_ad_google_search', {
         method: 'PATCH',
         role: 'admissions',
         body: { content: {} },
@@ -357,7 +363,7 @@ describe('API RBAC, Approval Gates, Launch Gate & Audit Log', () => {
     expect(editRes.status).toBe(403);
 
     const regenRes = await regenerateAsset(
-      makeRequest('http://localhost/api/campaign/assets/asset_ad_google_search/regenerate', {
+      await makeRequest('http://localhost/api/campaign/assets/asset_ad_google_search/regenerate', {
         method: 'POST',
         role: 'admissions',
       }),
@@ -366,7 +372,7 @@ describe('API RBAC, Approval Gates, Launch Gate & Audit Log', () => {
     expect(regenRes.status).toBe(403);
 
     const approveRes = await approveAsset(
-      makeRequest('http://localhost/api/campaign/assets/asset_ad_google_search/approve', {
+      await makeRequest('http://localhost/api/campaign/assets/asset_ad_google_search/approve', {
         method: 'POST',
         role: 'admissions',
       }),
@@ -375,7 +381,7 @@ describe('API RBAC, Approval Gates, Launch Gate & Audit Log', () => {
     expect(approveRes.status).toBe(403);
 
     const launchRes = await launchCampaign(
-      makeRequest('http://localhost/api/campaign/launch', {
+      await makeRequest('http://localhost/api/campaign/launch', {
         method: 'POST',
         role: 'admissions',
         body: { confirmed: true },
@@ -383,27 +389,27 @@ describe('API RBAC, Approval Gates, Launch Gate & Audit Log', () => {
     );
     expect(launchRes.status).toBe(403);
 
-    const store = readStore(storeFile);
+    const store = await readStore(storeFile);
     expect(store.auditLog.filter((e) => e.action === 'access_denied').length).toBe(5);
   });
 
   it('blocks asset approval on the server (422) when copy promises guaranteed admission', async () => {
     await submitBrief(
-      makeRequest('http://localhost/api/campaign/brief', {
+      await makeRequest('http://localhost/api/campaign/brief', {
         method: 'POST',
         role: 'marketing',
         body: DEFAULT_BRIEF,
       })
     );
     await approvePlan(
-      makeRequest('http://localhost/api/campaign/plan/approve', {
+      await makeRequest('http://localhost/api/campaign/plan/approve', {
         method: 'POST',
         role: 'marketing',
       })
     );
 
     const editRes = await editAsset(
-      makeRequest('http://localhost/api/campaign/assets/asset_ad_meta', {
+      await makeRequest('http://localhost/api/campaign/assets/asset_ad_meta', {
         method: 'PATCH',
         role: 'marketing',
         body: {
@@ -420,7 +426,7 @@ describe('API RBAC, Approval Gates, Launch Gate & Audit Log', () => {
     expect(editRes.status).toBe(200);
 
     const approveRes = await approveAsset(
-      makeRequest('http://localhost/api/campaign/assets/asset_ad_meta/approve', {
+      await makeRequest('http://localhost/api/campaign/assets/asset_ad_meta/approve', {
         method: 'POST',
         role: 'marketing',
       }),
@@ -437,14 +443,14 @@ describe('API RBAC, Approval Gates, Launch Gate & Audit Log', () => {
 
   it('clears stale draft assets and reverts status when channel selection changes after drafts exist', async () => {
     await submitBrief(
-      makeRequest('http://localhost/api/campaign/brief', {
+      await makeRequest('http://localhost/api/campaign/brief', {
         method: 'POST',
         role: 'marketing',
         body: DEFAULT_BRIEF,
       })
     );
     const approved = await approvePlan(
-      makeRequest('http://localhost/api/campaign/plan/approve', {
+      await makeRequest('http://localhost/api/campaign/plan/approve', {
         method: 'POST',
         role: 'marketing',
       })
@@ -461,7 +467,7 @@ describe('API RBAC, Approval Gates, Launch Gate & Audit Log', () => {
     );
 
     const updateRes = await updatePlan(
-      makeRequest('http://localhost/api/campaign/plan', {
+      await makeRequest('http://localhost/api/campaign/plan', {
         method: 'PATCH',
         role: 'marketing',
         body: { options: nextOptions },
@@ -503,7 +509,7 @@ describe('Agent Chat Parser (Stretch Goal)', () => {
 
   it('forbids Admissions advisors from calling POST /api/agent/parse (HTTP 403)', async () => {
     const res = await parseAgentRoute(
-      makeRequest('http://localhost/api/agent/parse', {
+      await makeRequest('http://localhost/api/agent/parse', {
         method: 'POST',
         role: 'admissions',
         body: { message: 'Plan a webinar for Online MBA with $4,000' },
@@ -520,7 +526,7 @@ describe('Agent Chat Parser (Stretch Goal)', () => {
 
     try {
       const res = await parseAgentRoute(
-        makeRequest('http://localhost/api/agent/parse', {
+        await makeRequest('http://localhost/api/agent/parse', {
           method: 'POST',
           role: 'marketing',
           body: { message: 'Plan a webinar for the Online MBA on Jan 14 with $4,000' },
@@ -546,6 +552,7 @@ describe('Campaign Runner Agent (POST /api/agent/run)', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edmo-agent-test-'));
     storeFile = path.join(tmpDir, 'store.json');
     process.env.EDMO_STORE_PATH = storeFile;
+    process.env.SESSION_SECRET = 'test-session-secret-for-vitest-only';
   });
 
   afterEach(() => {
@@ -555,20 +562,20 @@ describe('Campaign Runner Agent (POST /api/agent/run)', () => {
 
   it('forbids Admissions advisors from running the campaign agent (HTTP 403)', async () => {
     const res = await runAgentRoute(
-      makeRequest('http://localhost/api/agent/run', {
+      await makeRequest('http://localhost/api/agent/run', {
         method: 'POST',
         role: 'admissions',
         body: { prompt: 'Plan a webinar for the Online MBA on Jan 14 with $4,000' },
       })
     );
     expect(res.status).toBe(403);
-    const store = readStore(storeFile);
+    const store = await readStore(storeFile);
     expect(store.auditLog.some((e) => e.action === 'access_denied')).toBe(true);
   });
 
   it('runs brief → optimize → drafts → compliance checks and pauses before launch', async () => {
     const res = await runAgentRoute(
-      makeRequest('http://localhost/api/agent/run', {
+      await makeRequest('http://localhost/api/agent/run', {
         method: 'POST',
         role: 'marketing',
         body: {
@@ -594,16 +601,19 @@ describe('Campaign Runner Agent (POST /api/agent/run)', () => {
   it('requires confirmLaunch=true before agent can launch, then launches cleanly', async () => {
     // First prepare the campaign with the agent
     await runAgentRoute(
-      makeRequest('http://localhost/api/agent/run', {
+      await makeRequest('http://localhost/api/agent/run', {
         method: 'POST',
         role: 'marketing',
-        body: { prompt: 'Plan a webinar for the Online MBA on Jan 14 with $4,000' },
+        body: {
+          prompt: 'Plan a webinar for the Online MBA on Jan 14 with $4,000',
+          autoApproveCompliant: true,
+        },
       })
     );
 
     // Unconfirmed launch attempt must be rejected with 400
     const unconfirmedRes = await runAgentRoute(
-      makeRequest('http://localhost/api/agent/run', {
+      await makeRequest('http://localhost/api/agent/run', {
         method: 'POST',
         role: 'marketing',
         body: { mode: 'launch', confirmLaunch: false },
@@ -613,7 +623,7 @@ describe('Campaign Runner Agent (POST /api/agent/run)', () => {
 
     // Confirmed launch succeeds
     const launchRes = await runAgentRoute(
-      makeRequest('http://localhost/api/agent/run', {
+      await makeRequest('http://localhost/api/agent/run', {
         method: 'POST',
         role: 'marketing',
         body: { mode: 'launch', confirmLaunch: true },

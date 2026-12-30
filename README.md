@@ -15,17 +15,24 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000`. No API keys or external database are required to run locally — the app uses an offline `TemplateTextGenerator` and a persistent JSON store (`.data/edmo-store.json`).
+Open `http://localhost:3000`. By default (when `DATABASE_URL` is not set), the app falls back to a local JSON store (`.data/edmo-store.json`) and an offline `TemplateTextGenerator`.
+
+### Database & Auth Configuration
+Copy `.env.example` to `.env.local` and configure:
+- **`DATABASE_URL`**: Postgres connection string (Neon or Supabase). Run `npm run migrate` to apply the Drizzle migrations in `drizzle/`. Leave empty for local JSON fallback.
+- **`SESSION_SECRET`**: Secret key used to sign HTTP-only JWT session cookies.
+- **Demo login (local dev only)**: Set `ALLOW_DEMO_LOGIN=true` along with bcrypt hashes in `DEMO_MARKETING_PASSWORD_HASH` and `DEMO_ADMISSIONS_PASSWORD_HASH`.
+- **OIDC SSO (production)**: Set `OIDC_ISSUER`, `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET`.
 
 ### Optional LLM Provider
-Copy `.env.example` to `.env.local` and set:
+In `.env.local`, optionally set:
 ```bash
 TEXT_GENERATOR_PROVIDER=llm
 LLM_API_KEY=your-key-here
 LLM_BASE_URL=https://api.openai.com/v1
 LLM_MODEL=gpt-4o-mini
 ```
-Never commit `.env.local` or real keys.
+Never commit `.env.local`, real passwords, connection strings, or API keys.
 
 ### Run Tests & Build
 ```bash
@@ -115,15 +122,13 @@ Defined in [`src/lib/types.ts`](src/lib/types.ts):
 1. **Server-side enforcement over UI-only checks**: Every role restriction (`403`), compliance rule (`422`), and launch gate (`409`) runs inside the Route Handlers, so bypassing the browser UI cannot approve non-compliant copy or launch unapproved campaigns.
 2. **Editing invalidates approval**: Any edit or regeneration automatically resets `status` back to `draft` and clears `launch`, preventing unreviewed changes from slipping through.
 3. **One `TextGenerator` interface, two providers**: `TemplateTextGenerator` works 100% offline with deterministic, compliant variants; `LLMTextGenerator` uses any OpenAI-compatible endpoint via `LLM_API_KEY` and safely falls back to templates if unconfigured or unavailable.
-4. **Atomic file store with Vercel compatibility**: Writes go to a temp file followed by `fs.renameSync` to avoid corruption. On Vercel serverless, the store transparently switches to `/tmp/edmo-360-store.json`.
+4. **Postgres persistence with Drizzle ORM**: Uses PostgreSQL (`campaigns`, `assets`, `audit_log` tables) with transactional row locking (`FOR UPDATE`) and a `version` column when `DATABASE_URL` is configured, falling back to an atomic local JSON file store when `DATABASE_URL` is unset.
 5. **Vanilla CSS design system**: Clean editorial academic palette (ivory `#F7F6F2`, university navy `#122B46`, emerald `#156E52`, hairline borders) with zero extra CSS build dependencies.
 
 ---
 
 ## What I Would Build Next
 
-- **Real database persistence**: Swap the JSON store adapter for Postgres (Prisma/Drizzle) or Vercel KV to support multi-instance production deployments and multiple concurrent campaigns.
-- **Real SSO authentication**: Replace the demo role switcher cookie/header with NextAuth/OIDC backed by university identity groups (`marketing` vs. `admissions`).
 - **Live preview & A/B variants**: Generate multiple ad variants per channel and allow side-by-side comparison before approving.
 - **LLM-assisted compliance review**: Combine deterministic regex/length rules with a secondary semantic compliance check for subtle outcome claims.
 - **Ad platform integrations**: Replace simulated launch with real connectors for Google Ads, Meta Marketing API, LinkedIn Campaign Manager, and CRM webhooks.
@@ -135,8 +140,12 @@ Defined in [`src/lib/types.ts`](src/lib/types.ts):
 This project AND the autonomous Campaign Runner Agent (`POST /api/agent/run` + `POST /api/agent/parse`) run inside Next.js API routes, so you can deploy **both the UI and the agent for free** on **Vercel Hobby**.
 
 1. Import the GitHub repository in [vercel.com/new](https://vercel.com/new).
-2. Click **Deploy** — zero required environment variables! The offline template generator & campaign runner agent work out of the box at $0.
-3. *(Optional — Free Live LLM Power)* Add any OpenAI-compatible free tier key in Vercel **Settings → Environment Variables**:
+2. Add your **Environment Variables** in Vercel **Settings → Environment Variables**:
+   - `DATABASE_URL`: Your Neon or Supabase PostgreSQL connection string (after running `npm run migrate`).
+   - `SESSION_SECRET`: A strong random secret for signing session cookies.
+   - `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`: Your university OIDC provider credentials.
+3. Click **Deploy** — the offline template generator & campaign runner agent work out of the box at $0.
+4. *(Optional — Free Live LLM Power)* Add any OpenAI-compatible free tier key in Vercel **Settings → Environment Variables**:
    - **Groq (Free Tier):**
      - `TEXT_GENERATOR_PROVIDER=llm`
      - `LLM_BASE_URL=https://api.groq.com/openai/v1`

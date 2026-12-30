@@ -493,10 +493,10 @@ export function AgentChatDrawer({
 
 export function ForbiddenView({
   email,
-  onSwitchToMarketing,
+  onLogout,
 }: {
   email: string;
-  onSwitchToMarketing: () => void;
+  onLogout: () => void;
 }) {
   const [apiCheckResult, setApiCheckResult] = useState<string | null>(null);
 
@@ -521,8 +521,8 @@ export function ForbiddenView({
       </p>
 
       <div className="row" style={{ justifyContent: 'center' }}>
-        <button type="button" className="btn btn-primary" onClick={onSwitchToMarketing}>
-          Switch to Marketing User
+        <button type="button" className="btn btn-primary" onClick={onLogout}>
+          Sign Out
         </button>
         <button type="button" className="btn btn-secondary" onClick={testApiBlock}>
           Verify API returns 403

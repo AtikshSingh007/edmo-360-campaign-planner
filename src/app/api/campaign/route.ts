@@ -4,10 +4,10 @@ import { calculatePlanTotals } from '@/lib/recommendations';
 import { readStore } from '@/lib/store';
 
 export async function GET(request: NextRequest) {
-  const { user, deniedResponse } = requireMarketingAccess(request, 'GET /api/campaign');
-  if (deniedResponse) return deniedResponse;
+  const { user, deniedResponse } = await requireMarketingAccess(request, 'GET /api/campaign');
+  if (deniedResponse || !user) return deniedResponse!;
 
-  const store = readStore();
+  const store = await readStore();
   const totals = calculatePlanTotals(store.campaign.recommendations, store.campaign.brief);
   const llmConfigured = Boolean(process.env.LLM_API_KEY);
 

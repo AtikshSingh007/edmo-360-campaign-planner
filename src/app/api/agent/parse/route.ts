@@ -96,7 +96,7 @@ function sanitizeIntent(raw: RawLlmIntent, originalMessage: string): ParsedAgent
 }
 
 export async function POST(request: NextRequest) {
-  const { deniedResponse } = requireMarketingAccess(request, 'POST /api/agent/parse');
+  const { deniedResponse } = await requireMarketingAccess(request, 'POST /api/agent/parse');
   if (deniedResponse) return deniedResponse;
 
   let body: unknown;

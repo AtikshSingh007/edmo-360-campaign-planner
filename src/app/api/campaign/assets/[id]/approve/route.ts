@@ -2,63 +2,72 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireMarketingAccess } from '@/lib/auth';
 import { runAssetChecks } from '@/lib/compliance';
 import { calculatePlanTotals } from '@/lib/recommendations';
-import { appendAuditLog, readStore, syncWorkflowStatus, writeStore } from '@/lib/store';
+import { appendAuditLog, syncWorkflowStatus, withStoreTransaction } from '@/lib/store';
 
 export async function POST(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
-  const { user, deniedResponse } = requireMarketingAccess(
+  const { user, deniedResponse } = await requireMarketingAccess(
     request,
     `POST /api/campaign/assets/${id}/approve`
   );
-  if (deniedResponse) return deniedResponse;
+  if (deniedResponse || !user) return deniedResponse!;
 
-  const store = readStore();
-  const asset = store.campaign.assets.find((a) => a.id === id);
-  if (!asset) {
-    return NextResponse.json({ error: `Asset "${id}" not found.` }, { status: 404 });
-  }
+  const result = await withStoreTransaction((store) => {
+    const asset = store.campaign.assets.find((a) => a.id === id);
+    if (!asset) {
+      return { error: `Asset "${id}" not found.`, status: 404 as const };
+    }
 
-  // Always re-run Step 4 compliance checks on the server before allowing approval.
-  const checks = runAssetChecks(asset);
-  asset.checks = checks;
+    const checks = runAssetChecks(asset);
+    asset.checks = checks;
 
-  if (!checks.passed) {
-    writeStore(store);
-    return NextResponse.json(
-      {
+    if (!checks.passed) {
+      return {
         error: 'Approval blocked by server compliance checks.',
         code: 'COMPLIANCE_FAILED',
         issues: checks.issues,
         asset,
+        status: 422 as const,
+      };
+    }
+
+    asset.status = 'approved';
+    asset.approvedAt = new Date().toISOString();
+    asset.approvedBy = user.name;
+    asset.updatedAt = asset.approvedAt;
+
+    syncWorkflowStatus(store.campaign);
+
+    appendAuditLog(
+      store,
+      user,
+      'asset_approved',
+      asset.label,
+      `Approved ${asset.label} (v${asset.version}) after passing all compliance checks.`
+    );
+
+    return { asset, store };
+  });
+
+  if ('error' in result) {
+    return NextResponse.json(
+      {
+        error: result.error,
+        ...(result.code ? { code: result.code } : {}),
+        ...(result.issues ? { issues: result.issues } : {}),
+        ...(result.asset ? { asset: result.asset } : {}),
       },
-      { status: 422 }
+      { status: result.status }
     );
   }
 
-  asset.status = 'approved';
-  asset.approvedAt = new Date().toISOString();
-  asset.approvedBy = user.name;
-  asset.updatedAt = asset.approvedAt;
-
-  syncWorkflowStatus(store.campaign);
-
-  appendAuditLog(
-    store,
-    user,
-    'asset_approved',
-    asset.label,
-    `Approved ${asset.label} (v${asset.version}) after passing all compliance checks.`
-  );
-
-  writeStore(store);
-
   return NextResponse.json({
-    asset,
-    campaign: store.campaign,
-    totals: calculatePlanTotals(store.campaign.recommendations, store.campaign.brief),
-    auditLog: store.auditLog,
+    asset: result.asset,
+    campaign: result.store.campaign,
+    totals: calculatePlanTotals(result.store.campaign.recommendations, result.store.campaign.brief),
+    auditLog: result.store.auditLog,
   });
 }

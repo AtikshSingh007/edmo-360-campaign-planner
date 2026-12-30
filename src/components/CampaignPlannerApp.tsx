@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { signOut } from 'next-auth/react';
 import { BriefStep } from './BriefStep';
 import { AgentChatDrawer, AuditDrawer, ForbiddenView } from './DrawersAndAuth';
 import { DraftsStep } from './DraftsStep';
@@ -13,9 +15,8 @@ import {
   EventBrief,
   PlanTotals,
   SessionUser,
-  UserRole,
 } from '@/lib/types';
-import { AlertCircle, Bot, Check, History } from 'lucide-react';
+import { AlertCircle, Bot, Check, History, LogOut } from 'lucide-react';
 
 type ActiveTab = 'brief' | 'plan' | 'drafts' | 'launch';
 
@@ -27,6 +28,7 @@ interface ApiState {
 }
 
 export function CampaignPlannerApp() {
+  const router = useRouter();
   const [user, setUser] = useState<SessionUser | null>(null);
   const [campaign, setCampaign] = useState<CampaignState | null>(null);
   const [totals, setTotals] = useState<PlanTotals | null>(null);
@@ -42,10 +44,22 @@ export function CampaignPlannerApp() {
   const loadState = useCallback(async (jumpToStatus = false) => {
     setError(null);
     const sessionRes = await fetch('/api/session', { cache: 'no-store' });
-    const sessionData = (await sessionRes.json()) as { user: SessionUser };
+    if (sessionRes.status === 401) {
+      router.replace('/login');
+      return;
+    }
+    const sessionData = (await sessionRes.json()) as { user: SessionUser | null };
+    if (!sessionData.user) {
+      router.replace('/login');
+      return;
+    }
     setUser(sessionData.user);
 
     const res = await fetch('/api/campaign', { cache: 'no-store' });
+    if (res.status === 401) {
+      router.replace('/login');
+      return;
+    }
     if (res.status === 403) {
       setForbidden(true);
       setLoading(false);
@@ -77,7 +91,7 @@ export function CampaignPlannerApp() {
       }
     }
     setLoading(false);
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     void loadState(true);
@@ -93,16 +107,14 @@ export function CampaignPlannerApp() {
     setAuditLog(data.auditLog);
   };
 
-  const handleRoleSwitch = async (role: UserRole) => {
+  const handleLogout = async () => {
     setError(null);
     setBusy(true);
     try {
-      await fetch('/api/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ role }),
-      });
-      await loadState(true);
+      await fetch('/api/auth/logout', { method: 'POST' });
+      await signOut({ redirect: false }).catch(() => undefined);
+      router.replace('/login');
+      router.refresh();
     } finally {
       setBusy(false);
     }
@@ -281,7 +293,7 @@ export function CampaignPlannerApp() {
           prompt: options.prompt,
           mode: options.mode ?? 'plan_and_draft',
           autoRebalance: true,
-          autoApproveCompliant: true,
+          autoApproveCompliant: false,
           confirmLaunch: options.confirmLaunch ?? false,
         }),
       });
@@ -374,25 +386,6 @@ export function CampaignPlannerApp() {
           </div>
 
           <div className="topbar-actions">
-            <div className="role-switcher" role="group" aria-label="Switch user role">
-              <button
-                type="button"
-                className={`role-btn ${user?.role === 'marketing' ? 'active' : ''}`}
-                onClick={() => handleRoleSwitch('marketing')}
-                disabled={busy}
-              >
-                Marketing
-              </button>
-              <button
-                type="button"
-                className={`role-btn ${user?.role === 'admissions' ? 'active' : ''}`}
-                onClick={() => handleRoleSwitch('admissions')}
-                disabled={busy}
-              >
-                Admissions
-              </button>
-            </div>
-
             {!forbidden && (
               <>
                 <button
@@ -412,6 +405,18 @@ export function CampaignPlannerApp() {
                   Audit ({auditLog.length})
                 </button>
               </>
+            )}
+
+            {user && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={handleLogout}
+                disabled={busy}
+              >
+                <LogOut size={14} />
+                Sign Out
+              </button>
             )}
           </div>
         </div>
@@ -469,7 +474,7 @@ export function CampaignPlannerApp() {
         ) : forbidden ? (
           <ForbiddenView
             email={user?.email ?? 'david.ortiz@connected.example.edu'}
-            onSwitchToMarketing={() => handleRoleSwitch('marketing')}
+            onLogout={handleLogout}
           />
         ) : (
           <>

@@ -26,7 +26,7 @@ export const DEMO_USERS: Record<UserRole, SessionUser> = {
   },
 };
 
-export const SESSION_COOKIE_NAME = 'edmo_session_role';
+export const SESSION_COOKIE_NAME = 'edmo_session';
 
 export const EVENT_TYPES: EventType[] = [
   'Webinar',

@@ -195,6 +195,12 @@ export async function runCampaignAgent(
     if (!store.campaign.brief || !store.campaign.planApprovedAt) {
       blockers.push('Campaign plan has not been approved yet.');
     }
+    const launchTotals = calculatePlanTotals(store.campaign.recommendations, store.campaign.brief);
+    if (launchTotals.overBudget) {
+      blockers.push(
+        `Selected paid budget ($${launchTotals.totalPaidBudget.toLocaleString()}) exceeds brief paid budget ($${launchTotals.paidBudgetCap.toLocaleString()}).`
+      );
+    }
     if (store.campaign.assets.length === 0) {
       blockers.push('No campaign assets have been generated yet.');
     }
@@ -286,7 +292,7 @@ export async function runCampaignAgent(
 
   // MODE: PLAN & DRAFT (Autonomous multi-step execution up to human launch gate)
   const autoRebalance = options.autoRebalance ?? true;
-  const autoApproveCompliant = options.autoApproveCompliant ?? true;
+  const autoApproveCompliant = options.autoApproveCompliant ?? false;
   let brief: EventBrief;
 
   if (options.prompt && options.prompt.trim()) {

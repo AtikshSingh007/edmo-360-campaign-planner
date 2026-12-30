@@ -2,22 +2,22 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireMarketingAccess } from '@/lib/auth';
 import { runCampaignAgent } from '@/lib/campaign-agent';
-import { readStore, writeStore } from '@/lib/store';
+import { withStoreTransaction } from '@/lib/store';
 
 const runAgentSchema = z.object({
   prompt: z.string().trim().max(600).optional(),
   mode: z.enum(['plan_and_draft', 'launch']).optional().default('plan_and_draft'),
   autoRebalance: z.boolean().optional().default(true),
-  autoApproveCompliant: z.boolean().optional().default(true),
+  autoApproveCompliant: z.boolean().optional().default(false),
   confirmLaunch: z.boolean().optional().default(false),
 });
 
 export async function POST(request: NextRequest) {
-  const { user, deniedResponse } = requireMarketingAccess(
+  const { user, deniedResponse } = await requireMarketingAccess(
     request,
     'POST /api/agent/run'
   );
-  if (deniedResponse) return deniedResponse;
+  if (deniedResponse || !user) return deniedResponse!;
 
   let body: unknown = {};
   try {
@@ -47,11 +47,12 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const store = readStore();
-  const result = await runCampaignAgent(store, user, parsed.data);
+  const { store, result } = await withStoreTransaction(async (s) => {
+    const runResult = await runCampaignAgent(s, user, parsed.data);
+    return { store: s, result: runResult };
+  });
 
   if (result.status === 'blocked' && parsed.data.mode === 'launch') {
-    writeStore(store);
     return NextResponse.json(
       {
         error: result.summary,
@@ -65,8 +66,6 @@ export async function POST(request: NextRequest) {
       { status: 409 }
     );
   }
-
-  writeStore(store);
 
   return NextResponse.json({
     run: result,

@@ -12,24 +12,25 @@ import {
  * Enforced on both server (approval gate) and client (live feedback).
  */
 const PROHIBITED_PROMISE_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
-  { pattern: /\bguarantee[sd]?\s+(your\s+)?(admission|acceptance|spot|seat|entry|enrollment)\b/i, label: 'guaranteed admission' },
-  { pattern: /\b(admission|acceptance)\s+is\s+guaranteed\b/i, label: 'guaranteed admission' },
-  { pattern: /\bwill\s+get\s+(accepted|admitted)\b/i, label: 'promised acceptance' },
-  { pattern: /\bautomatic\s+(admission|acceptance)\b/i, label: 'automatic admission' },
-  { pattern: /\b100%\s+(job|placement|admission|acceptance|career|employment)\b/i, label: '100% job/admission claim' },
-  { pattern: /\bguarantee[sd]?\s+(a\s+)?(job|employment|placement|salary|promotion|raise|visa|scholarship|roi)\b/i, label: 'guaranteed career/financial outcome' },
-  { pattern: /\bpromised?\s+(job|placement|salary|admission|acceptance|outcome|scholarship)\b/i, label: 'promised outcome' },
-  { pattern: /\bassured?\s+(admission|acceptance|job|placement|salary)\b/i, label: 'assured outcome' },
-  { pattern: /\bno[\s-]?risk\s+admission\b/i, label: 'no-risk admission claim' },
-  { pattern: /\beveryone\s+(is|gets)\s+(admitted|accepted)\b/i, label: 'blanket admission promise' },
+  { pattern: /\bguarantee[sd]?\s+(?:(?:you|your)\s+)?(?:an?\s+)?(admissions?|acceptance|spot|seat|entry|enrollment)\b/i, label: 'guaranteed admission' },
+  { pattern: /\b(admissions?|acceptance)\s+(?:is\s+)?guaranteed\b/i, label: 'guaranteed admission' },
+  { pattern: /\bwill\s+(?:get|be)\s+(accepted|admitted)\b/i, label: 'promised acceptance' },
+  { pattern: /\bautomatic\s+(admissions?|acceptance)\b/i, label: 'automatic admission' },
+  { pattern: /\b100%\s+(job|placement|admissions?|acceptance|career|employment)\b/i, label: '100% job/admission claim' },
+  { pattern: /\bguarantee[sd]?\s+(?:(?:you|your)\s+)?(?:an?\s+)?(job|employment|placement|salary|promotion|raise|visa|scholarship|roi)\b/i, label: 'guaranteed career/financial outcome' },
+  { pattern: /\bpromised?\s+(job|placement|salary|admissions?|acceptance|outcome|scholarship)\b/i, label: 'promised outcome' },
+  { pattern: /\bassured?\s+(admissions?|acceptance|job|placement|salary)\b/i, label: 'assured outcome' },
+  { pattern: /\bno[\s-]?risk\s+admissions?\b/i, label: 'no-risk admission claim' },
+  { pattern: /\beveryone\s+(is|gets|will\s+be)\s+(admitted|accepted)\b/i, label: 'blanket admission promise' },
   { pattern: /\bdouble\s+your\s+salary\b/i, label: 'guaranteed salary claim' },
-  { pattern: /\binstant\s+(admission|acceptance)\b/i, label: 'instant admission claim' },
+  { pattern: /\binstant\s+(admissions?|acceptance)\b/i, label: 'instant admission claim' },
 ];
 
 export function findProhibitedPromises(text: string): string[] {
+  const normalized = text.replace(/[-_]+/g, ' ');
   const matches: string[] = [];
   for (const rule of PROHIBITED_PROMISE_PATTERNS) {
-    if (rule.pattern.test(text) && !matches.includes(rule.label)) {
+    if ((rule.pattern.test(text) || rule.pattern.test(normalized)) && !matches.includes(rule.label)) {
       matches.push(rule.label);
     }
   }
@@ -79,6 +80,7 @@ export function checkAdCopy(
     { field: 'headline', text: content.headline },
     { field: 'description', text: content.description },
     { field: 'cta', text: content.cta },
+    { field: 'displayUrl', text: content.displayUrl },
   ];
 
   for (const item of fieldsToScan) {
@@ -107,6 +109,7 @@ export function checkLandingPage(content: LandingPageContent): AssetCheckResult 
     { field: 'subheadline', text: content.subheadline },
     { field: 'body', text: content.body },
     { field: 'ctaText', text: content.ctaText },
+    { field: 'contactEmail', text: content.contactEmail },
     ...content.highlights.map((h, i) => ({ field: `highlights[${i}]`, text: h })),
   ];
 
@@ -152,6 +155,7 @@ export function checkRegistrationForm(content: RegistrationFormContent): AssetCh
     { field: 'title', text: content.title },
     { field: 'description', text: content.description },
     { field: 'submitLabel', text: content.submitLabel },
+    ...content.fields.map((f, i) => ({ field: `fields[${i}].label`, text: f.label })),
   ];
 
   for (const item of textToScan) {
