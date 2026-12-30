@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { desc, eq, inArray, sql } from 'drizzle-orm';
-import { getDb } from '@/db';
+import { ensureDbSchema, getDb } from '@/db';
 import { assets as assetsTable, auditLog as auditLogTable, campaigns as campaignsTable } from '@/db/schema';
 import { CHANNEL_SPECS } from './constants';
 import {
@@ -307,6 +307,7 @@ async function writeStoreToTx(tx: TxLike, data: StoreData): Promise<void> {
 export async function readStore(customPath?: string): Promise<StoreData> {
   const db = customPath ? null : getDb();
   if (db) {
+    await ensureDbSchema();
     return readStoreFromDb(db);
   }
   const filePath = customPath ?? resolveStorePath();
@@ -316,6 +317,7 @@ export async function readStore(customPath?: string): Promise<StoreData> {
 export async function writeStore(data: StoreData, customPath?: string): Promise<void> {
   const db = customPath ? null : getDb();
   if (db) {
+    await ensureDbSchema();
     await db.transaction(async (tx) => {
       await writeStoreToTx(tx, data);
     });
@@ -333,6 +335,7 @@ export async function withStoreTransaction<T>(
 ): Promise<T> {
   const db = customPath ? null : getDb();
   if (db) {
+    await ensureDbSchema();
     return db.transaction(async (tx) => {
       const initial = createInitialCampaignState();
       await tx
