@@ -3,7 +3,7 @@
 import { FormEvent, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { signIn } from 'next-auth/react';
-import { AlertCircle, Lock, LogIn } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff, Lock, LogIn, ShieldCheck } from 'lucide-react';
 
 export function LoginForm({
   allowDemoLogin,
@@ -15,6 +15,7 @@ export function LoginForm({
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -52,42 +53,41 @@ export function LoginForm({
   };
 
   return (
-    <div className="app-shell" style={{ maxWidth: 460, paddingTop: 72 }}>
-      <div className="card">
-        <div className="brand" style={{ marginBottom: 20 }}>
-          <div className="brand-mark">CU</div>
-          <div>
-            <div className="brand-title">EDMO 360 Campaign Planner</div>
-            <div className="brand-subtitle">Connected University · Sign In</div>
-          </div>
+    <main className="login-page">
+      <div className="login-card">
+        <div className="login-header">
+          <div className="login-brand-mark">CU</div>
+          <h1 className="login-title">EDMO 360 Campaign Planner</h1>
+          <p className="login-subtitle">Connected University · Admissions Marketing Portal</p>
         </div>
 
         {error && (
-          <div className="alert alert-error" style={{ marginBottom: 16 }}>
-            <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+          <div className="alert alert-error" role="alert" style={{ marginBottom: 18 }}>
+            <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
             <div>{error}</div>
           </div>
         )}
 
         {oidcEnabled && (
-          <div style={{ marginBottom: allowDemoLogin ? 20 : 0 }}>
-            <button
-              type="button"
-              className="btn btn-primary"
-              style={{ width: '100%', justifyContent: 'center' }}
-              onClick={handleOidcSignIn}
-              disabled={busy}
-            >
-              <Lock size={15} />
-              Sign in with Connected University SSO
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn btn-primary login-submit"
+            onClick={handleOidcSignIn}
+            disabled={busy}
+          >
+            <Lock size={15} />
+            Sign in with Connected University SSO
+          </button>
+        )}
+
+        {oidcEnabled && allowDemoLogin && (
+          <div className="login-divider">or continue with email</div>
         )}
 
         {allowDemoLogin ? (
-          <form onSubmit={handleSubmit} style={{ display: 'grid', gap: 14 }}>
+          <form onSubmit={handleSubmit} className="login-form">
             <div className="field">
-              <label className="label" htmlFor="login-email">
+              <label className="field-label" htmlFor="login-email">
                 University Email
               </label>
               <input
@@ -104,25 +104,36 @@ export function LoginForm({
             </div>
 
             <div className="field">
-              <label className="label" htmlFor="login-password">
+              <label className="field-label" htmlFor="login-password">
                 Password
               </label>
-              <input
-                id="login-password"
-                type="password"
-                className="input"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-                required
-                disabled={busy}
-              />
+              <div className="login-password-wrap">
+                <input
+                  id="login-password"
+                  type={showPassword ? 'text' : 'password'}
+                  className="input"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter your password"
+                  autoComplete="current-password"
+                  required
+                  disabled={busy}
+                />
+                <button
+                  type="button"
+                  className="login-password-toggle"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  disabled={busy}
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
             </div>
 
             <button
               type="submit"
-              className="btn btn-primary"
-              style={{ width: '100%', justifyContent: 'center', marginTop: 4 }}
+              className={`btn ${oidcEnabled ? 'btn-secondary' : 'btn-primary'} login-submit`}
               disabled={busy}
             >
               <LogIn size={15} />
@@ -131,12 +142,20 @@ export function LoginForm({
           </form>
         ) : (
           !oidcEnabled && (
-            <p className="card-subtitle">
-              Demo login is disabled. Configure OpenID Connect or enable demo login for local development.
-            </p>
+            <div className="alert alert-info">
+              <div>
+                Demo login is disabled. Configure OpenID Connect or enable demo login for local
+                development.
+              </div>
+            </div>
           )
         )}
+
+        <div className="login-footer">
+          <ShieldCheck size={14} />
+          <span>Role-based access enforced for Marketing &amp; Admissions</span>
+        </div>
       </div>
-    </div>
+    </main>
   );
 }
